@@ -148,3 +148,9 @@ variable "target_folder_id" {
   description = "Folder ID to delete all projects under."
   default     = ""
 }
+
+variable "dry_run" {
+  type        = bool
+  default     = false
+  description = "If true, the cleanup function will only log what it would delete without performing deletions."
+}
