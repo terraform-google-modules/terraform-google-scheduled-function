@@ -128,11 +128,16 @@ variable "ingress_settings" {
   description = "The ingress settings for the function. Allowed values are ALLOW_ALL, ALLOW_INTERNAL_AND_GCLB and ALLOW_INTERNAL_ONLY. Changes to this field will recreate the cloud function."
 }
 
-# tflint-ignore: terraform_unused_declarations
-variable "function_docker_registry" {
+variable "function_trigger_service_account_email" {
   type        = string
   default     = null
-  description = "Docker Registry to use for storing the function's Docker images. Allowed values are CONTAINER_REGISTRY (default) and ARTIFACT_REGISTRY."
+  description = "The service account email to be used by Eventarc trigger. If not specified, function_service_account_email is used."
+}
+
+variable "grant_trigger_run_invoker" {
+  type        = bool
+  default     = true
+  description = "Whether to grant roles/run.invoker to the trigger service account on the Cloud Function's Cloud Run service."
 }
 
 variable "function_docker_repository" {

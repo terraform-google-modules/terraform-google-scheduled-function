@@ -53,6 +53,10 @@ module "pubsub_topic" {
 	Cloud Function Resource Definitions
  *****************************************/
 
+locals {
+  trigger_service_account_email = var.function_trigger_service_account_email != null ? var.function_trigger_service_account_email : (var.function_service_account_email != "" ? var.function_service_account_email : null)
+}
+
 resource "random_id" "suffix" {
   byte_length = 4
 }
@@ -128,10 +132,20 @@ resource "google_cloudfunctions2_function" "main" {
   }
 
   event_trigger {
-    trigger_region = var.region
-    event_type     = "google.cloud.pubsub.topic.v1.messagePublished"
-    pubsub_topic   = var.scheduler_job == null ? module.pubsub_topic.id : "projects/${var.project_id}/topics/${var.topic_name}"
-    retry_policy   = var.function_event_trigger_failure_policy_retry ? "RETRY_POLICY_RETRY" : "RETRY_POLICY_DO_NOT_RETRY"
+    trigger_region        = var.region
+    event_type            = "google.cloud.pubsub.topic.v1.messagePublished"
+    pubsub_topic          = var.scheduler_job == null ? module.pubsub_topic.id : "projects/${var.project_id}/topics/${var.topic_name}"
+    retry_policy          = var.function_event_trigger_failure_policy_retry ? "RETRY_POLICY_RETRY" : "RETRY_POLICY_DO_NOT_RETRY"
+    service_account_email = local.trigger_service_account_email
   }
+}
+
+resource "google_cloud_run_service_iam_member" "trigger_invoker" {
+  count    = var.grant_trigger_run_invoker && local.trigger_service_account_email != null ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  service  = google_cloudfunctions2_function.main.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${local.trigger_service_account_email}"
 }
 

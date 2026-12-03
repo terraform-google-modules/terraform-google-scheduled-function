@@ -34,6 +34,8 @@ import (
 	"cloud.google.com/go/container/apiv1/containerpb"
 	securitycenter "cloud.google.com/go/securitycenter/apiv1"
 	"cloud.google.com/go/securitycenter/apiv1/securitycenterpb"
+	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
+	"github.com/cloudevents/sdk-go/v2/event"
 	"golang.org/x/oauth2/google"
 	"google.golang.org/api/cloudresourcemanager/v1"
 	cloudresourcemanager2 "google.golang.org/api/cloudresourcemanager/v2"
@@ -88,10 +90,6 @@ var (
 	billingSinksPageSize   = getIntFromEnv(BillingSinksPageSize)
 	targetBillingSinks     = getRegexListFromEnv(TargetBillingSinks)
 )
-
-type PubSubMessage struct {
-	Data []byte `json:"data"`
-}
 
 type FolderRecursion func(*cloudresourcemanager2.Folder, FolderRecursion)
 
@@ -807,7 +805,11 @@ func invoke(ctx context.Context) {
 	}
 }
 
-func CleanUpProjects(ctx context.Context, m PubSubMessage) error {
+func init() {
+	functions.CloudEvent("CleanUpProjects", cleanUpProjects)
+}
+
+func cleanUpProjects(ctx context.Context, e event.Event) error {
 	invoke(ctx)
 	return nil
 }
