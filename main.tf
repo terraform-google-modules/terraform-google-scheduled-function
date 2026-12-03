@@ -64,7 +64,7 @@ resource "random_id" "suffix" {
 data "archive_file" "main" {
   type        = "zip"
   source_dir  = var.function_source_directory
-  output_path = "${path.module}/.temp/${var.function_name}.zip"
+  output_path = "${path.module}/.temp/${var.project_id}-${var.region}-${var.function_name}.zip"
   excludes    = concat([".gcloudignore", "README.md", ".git", ".gitignore"], var.files_to_exclude_in_source_dir)
   depends_on  = [var.function_source_dependent_files]
 }
@@ -81,6 +81,7 @@ resource "google_storage_bucket" "main" {
   location                    = var.region
   force_destroy               = var.bucket_force_destroy
   uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
   labels                      = var.function_source_archive_bucket_labels
 }
 
@@ -124,9 +125,9 @@ resource "google_cloudfunctions2_function" "main" {
       for_each = var.function_secret_environment_variables
       content {
         key        = secret_environment_variables.value["key"]
-        project_id = secret_environment_variables.value["project_id"]
+        project_id = try(secret_environment_variables.value["project_id"], var.project_id)
         secret     = secret_environment_variables.value["secret_name"]
-        version    = secret_environment_variables.value["version"]
+        version    = lookup(secret_environment_variables.value, "version", "latest")
       }
     }
   }
@@ -141,7 +142,7 @@ resource "google_cloudfunctions2_function" "main" {
 }
 
 resource "google_cloud_run_service_iam_member" "trigger_invoker" {
-  count    = var.grant_trigger_run_invoker && local.trigger_service_account_email != null ? 1 : 0
+  count    = var.grant_trigger_run_invoker ? 1 : 0
   project  = var.project_id
   location = var.region
   service  = google_cloudfunctions2_function.main.name

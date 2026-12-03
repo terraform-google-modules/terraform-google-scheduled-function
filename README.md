@@ -61,8 +61,8 @@ Then perform the following commands on the root folder:
 | function\_timeout\_s | The amount of time in seconds allotted for the execution of the function. | `number` | `60` | no |
 | function\_trigger\_service\_account\_email | The service account email to be used by Eventarc trigger. If not specified, function\_service\_account\_email is used. | `string` | `null` | no |
 | grant\_token\_creator | Specify true if you want to add token creator role to the default Pub/Sub SA | `bool` | `false` | no |
-| grant\_trigger\_run\_invoker | Whether to grant roles/run.invoker to the trigger service account on the Cloud Function's Cloud Run service. | `bool` | `true` | no |
-| ingress\_settings | The ingress settings for the function. Allowed values are ALLOW\_ALL, ALLOW\_INTERNAL\_AND\_GCLB and ALLOW\_INTERNAL\_ONLY. Changes to this field will recreate the cloud function. | `string` | `null` | no |
+| grant\_trigger\_run\_invoker | Whether to grant roles/run.invoker to the trigger service account on the Cloud Function's Cloud Run service. Requires function\_trigger\_service\_account\_email or function\_service\_account\_email to be set. | `bool` | `false` | no |
+| ingress\_settings | The ingress settings for the function. Allowed values are ALLOW\_ALL, ALLOW\_INTERNAL\_AND\_GCLB and ALLOW\_INTERNAL\_ONLY. | `string` | `null` | no |
 | job\_description | Addition text to describe the job | `string` | `""` | no |
 | job\_name | The name of the scheduled job to run | `string` | `null` | no |
 | job\_schedule | The job frequency, in cron syntax | `string` | `"*/2 * * * *"` | no |
@@ -97,7 +97,7 @@ These sections describe requirements for using this module.
 The following dependencies must be available:
 
 - [Terraform](https://www.terraform.io/downloads.html) >= 1.3
-- [Terraform Provider for GCP][terraform-provider-gcp] plugin v4.23
+- [Terraform Provider for GCP][terraform-provider-gcp] plugin v6.2
 
 ### Service Account
 
@@ -110,7 +110,7 @@ the resources of this module:
 - Cloudfunctions Developer: `roles/cloudfunctions.developer`
 - IAM ServiceAccount User: `roles/iam.serviceAccountUser`
 - Service Usage Consumer: `roles/serviceusage.serviceUsageConsumer`
-- Cloud Run Admin: `roles/run.admin` (required when a trigger service account is used and `grant_trigger_run_invoker = true`, which needs `run.services.setIamPolicy`. Set `grant_trigger_run_invoker = false` to grant `roles/run.invoker` yourself)
+- Cloud Run Admin: `roles/run.admin` (required only when `grant_trigger_run_invoker = true`, which needs `run.services.setIamPolicy`)
 
 The [Project Factory module][project-factory-module] and the
 [IAM module][iam-module] may be used in combination to provision a
@@ -123,7 +123,7 @@ Cloud Functions (2nd gen) uses separate identities for execution, triggering, an
 - **Runtime Identity (`function_service_account_email`):** The service account running the function code. Requires permissions for resources accessed by the function, plus:
   - Logs Writer: `roles/logging.logWriter`
   - Secret Manager Secret Accessor: `roles/secretmanager.secretAccessor` (if using `function_secret_environment_variables`)
-- **Trigger Identity (`function_trigger_service_account_email`):** The service account used by Eventarc to invoke the function: `function_trigger_service_account_email`, then `function_service_account_email`, then the Compute Engine default service account. Requires Cloud Run Invoker (`roles/run.invoker`). The module grants it on the function's Cloud Run service when `grant_trigger_run_invoker = true` and one of the two variables is set.
+- **Trigger Identity (`function_trigger_service_account_email`):** The service account used by Eventarc to invoke the function: `function_trigger_service_account_email`, then `function_service_account_email`, then the Compute Engine default service account. Requires Cloud Run Invoker (`roles/run.invoker`). The module grants it on the function's Cloud Run service when `grant_trigger_run_invoker = true` (default false), which requires `function_trigger_service_account_email` or `function_service_account_email` to be set.
 - **Build Identity:** The Compute Engine default service account (`PROJECT_NUMBER-compute@developer.gserviceaccount.com`) requires:
   - Artifact Registry Writer: `roles/artifactregistry.writer`
   - Storage Object Viewer: `roles/storage.objectViewer`

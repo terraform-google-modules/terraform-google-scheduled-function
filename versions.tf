@@ -23,7 +23,7 @@ terraform {
     }
     google = {
       source  = "hashicorp/google"
-      version = ">= 4.23, < 9"
+      version = ">= 6.2, < 9"
     }
     random = {
       source  = "hashicorp/random"

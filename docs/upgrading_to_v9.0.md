@@ -43,7 +43,7 @@ The v8 module (`event-function`) set `storage_class = "REGIONAL"` on the source 
 ### Service Account and API Changes
 - **APIs:** enable `eventarc.googleapis.com`, `run.googleapis.com`, `artifactregistry.googleapis.com` and `compute.googleapis.com`.
 - **Eventarc service agent:** create it before the first deployment. See [Eventarc Service Agent](../README.md#eventarc-service-agent).
-- **Deployer roles:** the identity running Terraform needs `roles/serviceusage.serviceUsageConsumer`. When a trigger service account is used and `grant_trigger_run_invoker = true`, it also needs `run.services.setIamPolicy`, for example `roles/run.admin`.
+- **Deployer roles:** the identity running Terraform needs `roles/serviceusage.serviceUsageConsumer`. When `grant_trigger_run_invoker = true`, it also needs `run.services.setIamPolicy`, for example `roles/run.admin`.
 - **Default runtime service account:** 2nd Gen uses the Compute Engine default service account (`PROJECT_NUMBER-compute@developer.gserviceaccount.com`) instead of the App Engine default service account (`PROJECT_ID@appspot.gserviceaccount.com`).
-- **Trigger identity:** if you set `function_service_account_email`, the Pub/Sub trigger now also uses that account, which needs `roles/run.invoker`. The module grants it on the function's Cloud Run service by default.
+- **Trigger identity:** if you set `function_service_account_email`, the Pub/Sub trigger now also uses that account, which needs `roles/run.invoker`. Set `grant_trigger_run_invoker = true` to let the module grant it on the function's Cloud Run service.
 - **Build identity:** the build always uses the Compute Engine default service account. See [Function Identity](../README.md#function-identity) for its roles.

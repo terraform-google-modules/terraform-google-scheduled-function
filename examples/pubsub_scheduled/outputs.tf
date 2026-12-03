@@ -28,3 +28,8 @@ output "function_name" {
   value       = module.pubsub_scheduled_example.function_name
   description = "The name of the Cloud Function"
 }
+
+output "pubsub_topic_name" {
+  value       = module.pubsub_scheduled_example.pubsub_topic_name
+  description = "PubSub topic name"
+}
