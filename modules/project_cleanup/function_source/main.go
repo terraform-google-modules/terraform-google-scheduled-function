@@ -95,7 +95,7 @@ var (
 	excludedFoldersMap     = getListFromEnvAsMap(TargetExcludedFolders)
 )
 
-type FolderRecursion func(*cloudresourcemanager2.Folder, FolderRecursion)
+type FolderRecursion func(*cloudresourcemanager2.Folder, FolderRecursion) bool
 
 func activeProjectFilter(project *cloudresourcemanager.Project) bool {
 	return project.LifecycleState == LifecycleStateActiveRequested
@@ -435,11 +435,15 @@ func getListFromEnvAsMap(envVariableName string) map[string]bool {
 	var stringList []string
 	err := json.Unmarshal([]byte(envVar), &stringList)
 	if err != nil {
-		logger.Printf("Failed to get list from [%s] env variable, error [%s]", envVariableName, err.Error())
+		logger.Fatalf("Failed to get list from [%s] env variable, error [%s]", envVariableName, err.Error())
 		return listAsMap
 	}
 	for _, item := range stringList {
-		folderKey := strings.TrimPrefix(item, "folders/")
+		folderKey := strings.TrimPrefix(strings.TrimSpace(item), "folders/")
+		matched, err := regexp.MatchString(targetFolderRegexp, folderKey)
+		if err != nil || !matched {
+			logger.Fatalf("Invalid folder id [%s] in [%s], specify correct value and try again.", item, envVariableName)
+		}
 		listAsMap["folders/"+folderKey] = true
 	}
 	logger.Printf("Loaded %d excluded folders from %s.", len(listAsMap), envVariableName)
@@ -835,25 +839,29 @@ func invoke(ctx context.Context) {
 		}
 	}
 
-	getSubFoldersAndRemoveProjectsFoldersRecursively := func(folder *cloudresourcemanager2.Folder, recursion FolderRecursion) {
+	getSubFoldersAndRemoveProjectsFoldersRecursively := func(folder *cloudresourcemanager2.Folder, recursion FolderRecursion) bool {
 		folderId := folder.Name
 		if excludedFoldersMap[folderId] {
 			logger.Printf("Skipping folder [%s] as it is in the exclusion list.", folderId)
-			return
+			return true
 		}
+		hasExcludedDescendant := false
 		listFoldersRequest := folderService.List().Parent(folderId).ShowDeleted(false)
 		if err := listFoldersRequest.Pages(ctx, func(foldersResponse *cloudresourcemanager2.ListFoldersResponse) error {
-			for _, folder := range foldersResponse.Folders {
-				recursion(folder, recursion)
+			for _, subFolder := range foldersResponse.Folders {
+				if recursion(subFolder, recursion) {
+					hasExcludedDescendant = true
+				}
 			}
 			removeProjectsInFolder(folderId)
-			if folder.Parent != fmt.Sprintf("folders/%s", rootFolderId) && folder.Name != fmt.Sprintf("folders/%s", rootFolderId) && folderAgeFilter(folder) {
+			if !hasExcludedDescendant && folder.Parent != fmt.Sprintf("folders/%s", rootFolderId) && folder.Name != fmt.Sprintf("folders/%s", rootFolderId) && folderAgeFilter(folder) {
 				removeFolder(folder)
 			}
 			return nil
 		}); err != nil {
 			logger.Fatalf("Failed to get subfolders for the folder with id [%s], error [%s]", folderId, err.Error())
 		}
+		return hasExcludedDescendant
 	}
 
 	rootFolderId := fmt.Sprintf("folders/%s", rootFolderId)
