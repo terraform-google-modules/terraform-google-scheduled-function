@@ -461,6 +461,9 @@ func initializeGoogleClient(ctx context.Context) *http.Client {
 }
 
 func invoke(ctx context.Context) {
+	if isDryRun {
+		logger.Println("=== RUNNING IN DRY RUN MODE - NO RESOURCES WILL BE DELETED ===")
+	}
 	client := initializeGoogleClient(ctx)
 	cloudResourceManagerService := getResourceManagerServiceOrTerminateExecution(ctx, client)
 	folderService := getFolderServiceOrTerminateExecution(ctx, client)
@@ -707,12 +710,12 @@ func invoke(ctx context.Context) {
 			case "DEGRADED":
 				fallthrough
 			case "RUNNING":
-				logger.Printf("Deleting cluster %s status: %s", cluster.Name, clusterStatus)
 				if isDryRun {
 					logger.Printf("[DRY RUN] Would delete cluster [%s] for project [%s]", cluster.Name, projectId)
 					pendingDeletion++
 					continue
 				}
+				logger.Printf("Deleting cluster %s status: %s", cluster.Name, clusterStatus)
 				reqDCR := &containerpb.DeleteClusterRequest{Name: fmt.Sprintf("projects/%s/locations/%s/clusters/%s", projectId, cluster.Location, cluster.Name)}
 				_, err := containerService.DeleteCluster(ctx, reqDCR)
 				if err != nil {
@@ -766,7 +769,11 @@ func invoke(ctx context.Context) {
 	cleanupProjectById := func(projectId string) {
 		logger.Printf("Try to remove project [%s]", projectId)
 		if clusters := removeProjectClusters(projectId); clusters != 0 {
-			logger.Printf("Defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
+			if isDryRun {
+				logger.Printf("[DRY RUN] Would defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
+			} else {
+				logger.Printf("Defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
+			}
 			return
 		}
 		err := removeProjectById(projectId)
