@@ -156,7 +156,14 @@ variable "dry_run" {
 }
 
 variable "target_excluded_folders" {
-  type        = set(string)
+  type        = list(string)
   default     = []
-  description = "List of folder IDs (e.g., ['1234567890']) to exclude from the entire cleanup process. Projects and subfolders within these folders will be ignored."
+  description = "List of folder IDs (e.g. [\"1234567890\"]) to exclude from project and folder deletion. Projects and subfolders within these folders will be ignored."
+
+  validation {
+    condition = alltrue([
+      for f in var.target_excluded_folders : can(regex("^(folders/)?[0-9]+$", trimspace(f)))
+    ])
+    error_message = "All target_excluded_folders entries must be numeric folder IDs, optionally prefixed with 'folders/'."
+  }
 }
