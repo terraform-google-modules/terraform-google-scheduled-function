@@ -446,7 +446,7 @@ func getListFromEnvAsMap(envVariableName string) map[string]bool {
 		}
 		listAsMap["folders/"+folderKey] = true
 	}
-	logger.Printf("Loaded %d excluded folders from %s.", len(listAsMap), envVariableName)
+	logger.Printf("Loaded %d excluded folders from %s: %v", len(listAsMap), envVariableName, stringList)
 	return listAsMap
 }
 
