@@ -581,11 +581,11 @@ func invoke(ctx context.Context) {
 		}
 		for _, tagKey := range tagKeysList.TagKeys {
 			if !checkIfTagKeyShortNameExcluded(tagKey.ShortName, excludedTagKeysList) && tagKeyAgeFilter(tagKey) {
+				removeTagValues(tagKey.Name)
 				if isDryRun {
 					logger.Printf("[DRY RUN] Would delete tagKey [%s] from organization [%s]", tagKey.Name, organization)
 					continue
 				}
-				removeTagValues(tagKey.Name)
 				_, err := tagKeyService.Delete(tagKey.Name).Context(ctx).Do()
 				if err != nil {
 					logger.Printf("Failed to delete tagKey from organization [%s], error [%s]", organization, err.Error())
