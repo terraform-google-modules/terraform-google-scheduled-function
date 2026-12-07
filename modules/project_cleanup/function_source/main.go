@@ -461,7 +461,6 @@ func initializeGoogleClient(ctx context.Context) *http.Client {
 }
 
 func invoke(ctx context.Context) {
-
 	client := initializeGoogleClient(ctx)
 	cloudResourceManagerService := getResourceManagerServiceOrTerminateExecution(ctx, client)
 	folderService := getFolderServiceOrTerminateExecution(ctx, client)
