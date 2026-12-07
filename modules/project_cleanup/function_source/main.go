@@ -438,10 +438,10 @@ func getListFromEnvAsMap(envVariableName string) map[string]bool {
 		logger.Fatalf("Failed to get list from [%s] env variable, error [%s]", envVariableName, err.Error())
 		return listAsMap
 	}
+	folderRegex := regexp.MustCompile(targetFolderRegexp)
 	for _, item := range stringList {
 		folderKey := strings.TrimPrefix(strings.TrimSpace(item), "folders/")
-		matched, err := regexp.MatchString(targetFolderRegexp, folderKey)
-		if err != nil || !matched {
+		if !folderRegex.MatchString(folderKey) {
 			logger.Fatalf("Invalid folder id [%s] in [%s], specify correct value and try again.", item, envVariableName)
 		}
 		listAsMap["folders/"+folderKey] = true
