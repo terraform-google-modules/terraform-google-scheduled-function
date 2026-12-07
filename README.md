@@ -44,7 +44,6 @@ Then perform the following commands on the root folder:
 | files\_to\_exclude\_in\_source\_dir | Specify files to ignore when reading the source\_dir | `list(string)` | `[]` | no |
 | function\_available\_memory\_mb | The amount of memory in megabytes allotted for the function to use. | `number` | `256` | no |
 | function\_description | The description of the function. | `string` | `"Processes log export events provided through a Pub/Sub topic subscription."` | no |
-| function\_docker\_registry | Docker Registry to use for storing the function's Docker images. Allowed values are CONTAINER\_REGISTRY (default) and ARTIFACT\_REGISTRY. | `string` | `null` | no |
 | function\_docker\_repository | User managed repository created in Artifact Registry optionally with a customer managed encryption key. If specified, deployments will use Artifact Registry. | `string` | `null` | no |
 | function\_entry\_point | The name of a method in the function source which will be invoked when the function is executed. | `string` | n/a | yes |
 | function\_environment\_variables | A set of key/value environment variable pairs to assign to the function. | `map(string)` | `{}` | no |
@@ -60,8 +59,10 @@ Then perform the following commands on the root folder:
 | function\_source\_dependent\_files | A list of any terraform created `local_file`s that the module will wait for before creating the archive. | <pre>list(object({<br>    filename = string<br>    id       = string<br>  }))</pre> | `[]` | no |
 | function\_source\_directory | The contents of this directory will be archived and used as the function source. | `string` | n/a | yes |
 | function\_timeout\_s | The amount of time in seconds allotted for the execution of the function. | `number` | `60` | no |
+| function\_trigger\_service\_account\_email | The service account email to be used by Eventarc trigger. If not specified, function\_service\_account\_email is used. | `string` | `null` | no |
 | grant\_token\_creator | Specify true if you want to add token creator role to the default Pub/Sub SA | `bool` | `false` | no |
-| ingress\_settings | The ingress settings for the function. Allowed values are ALLOW\_ALL, ALLOW\_INTERNAL\_AND\_GCLB and ALLOW\_INTERNAL\_ONLY. Changes to this field will recreate the cloud function. | `string` | `null` | no |
+| grant\_trigger\_run\_invoker | Whether to grant roles/run.invoker to the trigger service account on the Cloud Function's Cloud Run service. Requires function\_trigger\_service\_account\_email or function\_service\_account\_email to be set. | `bool` | `false` | no |
+| ingress\_settings | The ingress settings for the function. Allowed values are ALLOW\_ALL, ALLOW\_INTERNAL\_AND\_GCLB and ALLOW\_INTERNAL\_ONLY. | `string` | `null` | no |
 | job\_description | Addition text to describe the job | `string` | `""` | no |
 | job\_name | The name of the scheduled job to run | `string` | `null` | no |
 | job\_schedule | The job frequency, in cron syntax | `string` | `"*/2 * * * *"` | no |
@@ -80,6 +81,7 @@ Then perform the following commands on the root folder:
 
 | Name | Description |
 |------|-------------|
+| function\_name | The name of the Cloud Function (2nd gen) |
 | name | The name of the job created |
 | pubsub\_topic\_name | PubSub topic name |
 | scheduler\_job | The Cloud Scheduler job instance |
@@ -95,16 +97,7 @@ These sections describe requirements for using this module.
 The following dependencies must be available:
 
 - [Terraform](https://www.terraform.io/downloads.html) >= 1.3
-- [Terraform Provider for GCP][terraform-provider-gcp] plugin v4.23
-
-### App Engine
-Note that this module requires App Engine being configured in the specified project/region.
-This is because Google Cloud Scheduler is dependent on the project being configured with App Engine.
-Refer to the [Google Cloud Scheduler documentation][cloud-scheduler-documentation]
-information on the App Engine dependency.
-
-The recommended way to create projects with App Engine enabled is via the [Project Factory module](https://github.com/terraform-google-modules/terraform-google-project-factory).
-There is an example of how to create the project [within that module](https://github.com/terraform-google-modules/terraform-google-project-factory/tree/master/examples/app_engine)
+- [Terraform Provider for GCP][terraform-provider-gcp] plugin v6.2
 
 ### Service Account
 
@@ -116,10 +109,50 @@ the resources of this module:
 - Cloudscheduler Admin: `roles/cloudscheduler.admin`
 - Cloudfunctions Developer: `roles/cloudfunctions.developer`
 - IAM ServiceAccount User: `roles/iam.serviceAccountUser`
+- Service Usage Consumer: `roles/serviceusage.serviceUsageConsumer`
+- Cloud Run Admin: `roles/run.admin` (required only when `grant_trigger_run_invoker = true`, which needs `run.services.setIamPolicy`)
 
 The [Project Factory module][project-factory-module] and the
 [IAM module][iam-module] may be used in combination to provision a
 service account with the necessary roles applied.
+
+### Function Identity
+
+Cloud Functions (2nd gen) uses separate identities for execution, triggering, and building:
+
+- **Runtime Identity (`function_service_account_email`):** The service account running the function code. Requires permissions for resources accessed by the function, plus:
+  - Logs Writer: `roles/logging.logWriter`
+  - Secret Manager Secret Accessor: `roles/secretmanager.secretAccessor` (if using `function_secret_environment_variables`)
+- **Trigger Identity (`function_trigger_service_account_email`):** The service account used by Eventarc to invoke the function: `function_trigger_service_account_email`, then `function_service_account_email`, then the Compute Engine default service account. Requires Cloud Run Invoker (`roles/run.invoker`). The module grants it on the function's Cloud Run service when `grant_trigger_run_invoker = true` (default false), which requires `function_trigger_service_account_email` or `function_service_account_email` to be set.
+- **Build Identity:** The Compute Engine default service account (`PROJECT_NUMBER-compute@developer.gserviceaccount.com`) requires:
+  - Artifact Registry Writer: `roles/artifactregistry.writer`
+  - Storage Object Viewer: `roles/storage.objectViewer`
+  - Logs Writer: `roles/logging.logWriter`
+
+### Eventarc Service Agent
+
+Cloud Functions (2nd gen) uses Eventarc for event routing. In newly created projects, the Eventarc service agent (`service-PROJECT_NUMBER@gcp-sa-eventarc.iam.gserviceaccount.com`) must be provisioned and assigned `roles/eventarc.serviceAgent` to avoid trigger validation errors.
+
+When using the [Project Factory module][project-factory-module], you can configure `activate_api_identities`:
+
+```hcl
+module "project-factory" {
+  source  = "terraform-google-modules/project-factory/google"
+  version = "~> 18.0"
+
+  name = "my-project"
+  # ... other project-factory variables ...
+
+  activate_api_identities = [
+    {
+      api = "eventarc.googleapis.com"
+      roles = [
+        "roles/eventarc.serviceAgent",
+      ]
+    }
+  ]
+}
+```
 
 ### APIs
 
@@ -130,7 +163,10 @@ resources of this module:
 - Cloud PubSub API: `pubsub.googleapis.com`
 - Cloud Functions API: `cloudfunctions.googleapis.com`
 - Cloud Build API: `cloudbuild.googleapis.com`
-- App Engine Admin API: `appengine.googleapis.com`
+- Eventarc API: `eventarc.googleapis.com`
+- Cloud Run Admin API: `run.googleapis.com`
+- Artifact Registry API: `artifactregistry.googleapis.com`
+- Compute Engine API: `compute.googleapis.com`
 
 The [Project Factory module][project-factory-module] can be used to
 provision a project with the necessary APIs enabled.
@@ -144,4 +180,3 @@ information on contributing to this module.
 [project-factory-module]: https://registry.terraform.io/modules/terraform-google-modules/project-factory/google
 [terraform-provider-gcp]: https://www.terraform.io/docs/providers/google/index.html
 [terraform]: https://www.terraform.io/downloads.html
-[cloud-scheduler-documentation]: https://cloud.google.com/scheduler/docs/

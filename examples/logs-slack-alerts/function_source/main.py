@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
 import logging
-import requests
+import os
+import functions_framework
 from google.cloud import bigquery
+import requests
 
 BQ_CLIENT = bigquery.Client()
 logging.getLogger().setLevel(logging.INFO)
@@ -23,9 +24,9 @@ logging.getLogger().setLevel(logging.INFO)
 VARIABLES = {
     "SLACK_WEBHOOK_URL": os.getenv("SLACK_WEBHOOK_URL"),
     "DATASET_NAME": os.getenv("DATASET_NAME"),
-    "AUDIT_LOG_TABLE":  os.getenv("AUDIT_LOG_TABLE"),
+    "AUDIT_LOG_TABLE": os.getenv("AUDIT_LOG_TABLE"),
     "TIME_COLUMN": os.getenv("TIME_COLUMN"),
-    "ERROR_MESSAGE_COLUMN": os.getenv("ERROR_MESSAGE_COLUMN")
+    "ERROR_MESSAGE_COLUMN": os.getenv("ERROR_MESSAGE_COLUMN"),
 }
 QUERY = """
 WITH
@@ -53,7 +54,8 @@ GROUP BY
 """.format(**VARIABLES)
 
 
-def query_for_errors(pubsub_event, pubsub_context):
+@functions_framework.cloud_event
+def query_for_errors(cloud_event):
     """
     Cloud Function to query audit logs for errors
     and send alerts to Slack Webhook
@@ -77,4 +79,4 @@ def query_for_errors(pubsub_event, pubsub_context):
 
 
 if __name__ == "__main__":
-    query_for_errors(None, None)
+    query_for_errors(None)
