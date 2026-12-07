@@ -861,13 +861,13 @@ func invoke(ctx context.Context) {
 					hasExcludedDescendant = true
 				}
 			}
-			removeProjectsInFolder(folderId)
-			if !hasExcludedDescendant && folder.Parent != fmt.Sprintf("folders/%s", rootFolderId) && folder.Name != fmt.Sprintf("folders/%s", rootFolderId) && folderAgeFilter(folder) {
-				removeFolder(folder)
-			}
 			return nil
 		}); err != nil {
 			logger.Fatalf("Failed to get subfolders for the folder with id [%s], error [%s]", folderId, err.Error())
+		}
+		removeProjectsInFolder(folderId)
+		if !hasExcludedDescendant && folder.Parent != fmt.Sprintf("folders/%s", rootFolderId) && folder.Name != fmt.Sprintf("folders/%s", rootFolderId) && folderAgeFilter(folder) {
+			removeFolder(folder)
 		}
 		return hasExcludedDescendant
 	}
