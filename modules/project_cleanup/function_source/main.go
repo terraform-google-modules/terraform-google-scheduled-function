@@ -763,7 +763,9 @@ func invoke(ctx context.Context) {
 		}
 
 		// wait for services to complete deletion
-		time.Sleep(10 * time.Second)
+		if !isDryRun {
+			time.Sleep(10 * time.Second)
+		}
 	}
 
 	cleanupProjectById := func(projectId string) {
