@@ -95,8 +95,6 @@ var (
 	excludedFoldersMap     = getListFromEnvAsMap(TargetExcludedFolders)
 )
 
-type FolderRecursion func(*cloudresourcemanager2.Folder, FolderRecursion) bool
-
 func activeProjectFilter(project *cloudresourcemanager.Project) bool {
 	return project.LifecycleState == LifecycleStateActiveRequested
 }
@@ -458,6 +456,38 @@ func initializeGoogleClient(ctx context.Context) *http.Client {
 	}
 	logger.Println("Initialized Google client")
 	return client
+}
+
+func processFolderTree(
+	folder *cloudresourcemanager2.Folder,
+	excludedFolders map[string]bool,
+	rootId string,
+	listSubfolders func(folderId string) ([]*cloudresourcemanager2.Folder, error),
+	removeProjects func(folderId string),
+	deleteFolder func(folder *cloudresourcemanager2.Folder),
+	ageFilter func(folder *cloudresourcemanager2.Folder) bool,
+) bool {
+	folderId := folder.Name
+	if excludedFolders[folderId] {
+		logger.Printf("Skipping folder [%s] as it is in the exclusion list.", folderId)
+		return true
+	}
+	subFolders, err := listSubfolders(folderId)
+	if err != nil {
+		logger.Fatalf("Failed to get subfolders for the folder with id [%s], error [%s]", folderId, err.Error())
+	}
+	hasExcludedDescendant := false
+	for _, subFolder := range subFolders {
+		if processFolderTree(subFolder, excludedFolders, rootId, listSubfolders, removeProjects, deleteFolder, ageFilter) {
+			hasExcludedDescendant = true
+		}
+	}
+	removeProjects(folderId)
+	normalizedRootId := "folders/" + strings.TrimPrefix(rootId, "folders/")
+	if !hasExcludedDescendant && folder.Parent != normalizedRootId && folder.Name != normalizedRootId && ageFilter(folder) {
+		deleteFolder(folder)
+	}
+	return hasExcludedDescendant
 }
 
 func invoke(ctx context.Context) {
@@ -847,37 +877,22 @@ func invoke(ctx context.Context) {
 		}
 	}
 
-	getSubFoldersAndRemoveProjectsFoldersRecursively := func(folder *cloudresourcemanager2.Folder, recursion FolderRecursion) bool {
-		folderId := folder.Name
-		if excludedFoldersMap[folderId] {
-			logger.Printf("Skipping folder [%s] as it is in the exclusion list.", folderId)
-			return true
-		}
-		hasExcludedDescendant := false
+	listSubfolders := func(folderId string) ([]*cloudresourcemanager2.Folder, error) {
+		var allFolders []*cloudresourcemanager2.Folder
 		listFoldersRequest := folderService.List().Parent(folderId).ShowDeleted(false)
-		if err := listFoldersRequest.Pages(ctx, func(foldersResponse *cloudresourcemanager2.ListFoldersResponse) error {
-			for _, subFolder := range foldersResponse.Folders {
-				if recursion(subFolder, recursion) {
-					hasExcludedDescendant = true
-				}
-			}
+		err := listFoldersRequest.Pages(ctx, func(foldersResponse *cloudresourcemanager2.ListFoldersResponse) error {
+			allFolders = append(allFolders, foldersResponse.Folders...)
 			return nil
-		}); err != nil {
-			logger.Fatalf("Failed to get subfolders for the folder with id [%s], error [%s]", folderId, err.Error())
-		}
-		removeProjectsInFolder(folderId)
-		if !hasExcludedDescendant && folder.Parent != fmt.Sprintf("folders/%s", rootFolderId) && folder.Name != fmt.Sprintf("folders/%s", rootFolderId) && folderAgeFilter(folder) {
-			removeFolder(folder)
-		}
-		return hasExcludedDescendant
+		})
+		return allFolders, err
 	}
 
-	rootFolderId := fmt.Sprintf("folders/%s", rootFolderId)
-	rootFolder, err := folderService.Get(rootFolderId).Do()
+	fullRootFolderId := fmt.Sprintf("folders/%s", strings.TrimPrefix(rootFolderId, "folders/"))
+	rootFolder, err := folderService.Get(fullRootFolderId).Do()
 	if err != nil {
-		logger.Printf("Failed to get parent folder [%s], error [%s]", rootFolderId, err.Error())
+		logger.Printf("Failed to get parent folder [%s], error [%s]", fullRootFolderId, err.Error())
 	} else {
-		getSubFoldersAndRemoveProjectsFoldersRecursively(rootFolder, getSubFoldersAndRemoveProjectsFoldersRecursively)
+		processFolderTree(rootFolder, excludedFoldersMap, fullRootFolderId, listSubfolders, removeProjectsInFolder, removeFolder, folderAgeFilter)
 	}
 
 	// Only Tag Keys whose values are not in use can be deleted.
