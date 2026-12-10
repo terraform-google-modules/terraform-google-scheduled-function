@@ -148,3 +148,22 @@ variable "target_folder_id" {
   description = "Folder ID to delete all projects under."
   default     = ""
 }
+
+variable "dry_run" {
+  type        = bool
+  default     = false
+  description = "If true, the cleanup function will only log what it would delete without performing deletions."
+}
+
+variable "target_excluded_folders" {
+  type        = list(string)
+  default     = []
+  description = "List of folder IDs (e.g. [\"1234567890\"]) to exclude from project and folder deletion. Projects and subfolders within these folders will be ignored."
+
+  validation {
+    condition = alltrue([
+      for f in var.target_excluded_folders : can(regex("^(folders/)?[0-9]+$", trimspace(f)))
+    ])
+    error_message = "All target_excluded_folders entries must be numeric folder IDs, optionally prefixed with 'folders/'."
+  }
+}
