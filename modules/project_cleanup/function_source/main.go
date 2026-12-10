@@ -782,10 +782,6 @@ func invoke(ctx context.Context) {
 
 		for _, service := range listResponse.Services {
 			logger.Printf("Try to remove service: %s", service.ServiceName)
-			if isDryRun {
-				logger.Printf("[DRY RUN] Would delete service [%s] for project [%s]", service.ServiceName, projectId)
-				continue
-			}
 			_, err = endpointService.Services.Delete(service.ServiceName).Do()
 			if err != nil {
 				logger.Printf("Failed to delete service [%s] for [%s], error [%s]", service.ServiceName, projectId, err.Error())
@@ -793,9 +789,7 @@ func invoke(ctx context.Context) {
 		}
 
 		// wait for services to complete deletion
-		if !isDryRun {
-			time.Sleep(10 * time.Second)
-		}
+		time.Sleep(10 * time.Second)
 	}
 
 	cleanupProjectById := func(projectId string) {
