@@ -26,7 +26,7 @@ The following environment variables may be specified to configure the cleanup ut
 | `MAX_PROJECT_AGE_HOURS` | The project age, in hours, at which point deletion should be considered | integer | n/a | yes |
 | `SCC_NOTIFICATIONS_PAGE_SIZE` | The maximum number of notification configs to return in the call to `ListNotificationConfigs` service. The minimun value is 1 and the maximum value is 1000. | `number` | n/a | yes |
 | `TARGET_BILLING_SINKS` | List of Billing Account Log Sinks names regex that will be deleted. Regex example: `.*/sinks/sk-c-logging-.*-billing-.*` | `list(string)` | n/a | no |
-| `TARGET_EXCLUDED_FOLDERS` | JSON array string of Folder IDs to exclude from recursion and project cleanup (e.g., `["1234567890"]`). | `list(string)` | n/a | no |
+| `TARGET_EXCLUDED_FOLDERS` | JSON array string of Folder IDs to exclude from recursion and project cleanup (e.g., `["1234567890"]`). Invalid IDs exit fatally. | `list(string)` | n/a | no |
 | `TARGET_EXCLUDED_LABELS` | Labels to match on for identifying projects to avoid deletion | string | n/a | no |
 | `TARGET_EXCLUDED_TAGKEYS` | List of organization Tag Key short names that won't be deleted. | `list(string)` | n/a | no |
 | `TARGET_FOLDER_ID` | Folder ID to delete projects under | string | n/a | yes |
