@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog][keepachangelog-site],
 and this project adheres to [Semantic Versioning][semver-site].
 
+## [9.0.0](https://github.com/terraform-google-modules/terraform-google-scheduled-function/compare/v8.1.0...v9.0.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* modernize scheduled function to Cloud Functions 2nd Gen ([#371](https://github.com/terraform-google-modules/terraform-google-scheduled-function/issues/371))
+
+### Features
+
+* modernize scheduled function to Cloud Functions 2nd Gen ([#371](https://github.com/terraform-google-modules/terraform-google-scheduled-function/issues/371)) ([3ac71d7](https://github.com/terraform-google-modules/terraform-google-scheduled-function/commit/3ac71d7a8d0a8d6b0a6256ec1574a77763470b5e))
+* **project_cleanup:** support dry run mode and folder exclusion ([#369](https://github.com/terraform-google-modules/terraform-google-scheduled-function/issues/369)) ([0c96d4e](https://github.com/terraform-google-modules/terraform-google-scheduled-function/commit/0c96d4edd5e8c3b08ee5e01f5fc74f5b19e87f97))
+
+
+### Bug Fixes
+
+* **deps:** Update modules/project_cleanup/function_source deps ([#368](https://github.com/terraform-google-modules/terraform-google-scheduled-function/issues/368)) ([c272827](https://github.com/terraform-google-modules/terraform-google-scheduled-function/commit/c272827f9ef962f87818c458665186502982b1dc))
+
 ## [8.1.0](https://github.com/terraform-google-modules/terraform-google-scheduled-function/compare/v8.0.0...v8.1.0) (2026-11-13)
 
 
