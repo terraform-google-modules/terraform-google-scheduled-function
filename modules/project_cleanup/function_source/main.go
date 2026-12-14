@@ -71,6 +71,7 @@ const (
 	BillingSinksPageSize          = "BILLING_SINKS_PAGE_SIZE"
 	DryRunMode                    = "DRY_RUN"
 	TargetExcludedFolders         = "TARGET_EXCLUDED_FOLDERS"
+	CleanUpSharedVPC              = "CLEAN_UP_SHARED_VPC"
 )
 
 var (
@@ -93,6 +94,7 @@ var (
 	targetBillingSinks     = getRegexListFromEnv(TargetBillingSinks)
 	isDryRun               = getBoolFromEnv(DryRunMode)
 	excludedFoldersMap     = getListFromEnvAsMap(TargetExcludedFolders)
+	cleanUpSharedVPC       = getBoolFromEnv(CleanUpSharedVPC)
 )
 
 func activeProjectFilter(project *cloudresourcemanager.Project) bool {
@@ -423,6 +425,31 @@ func getFirewallPoliciesServiceOrTerminateExecution(ctx context.Context, client 
 	return computeService.FirewallPolicies
 }
 
+func getComputeServiceOrTerminateExecution(ctx context.Context, client *http.Client) *compute.Service {
+	logger.Println("Try to get Compute Service")
+	computeService, err := compute.NewService(ctx, option.WithHTTPClient(client))
+	if err != nil {
+		logger.Fatalf("Failed to get Compute Service with error [%s], terminate execution", err.Error())
+	}
+	logger.Println("Got Compute Service")
+	return computeService
+}
+
+func canReleaseXpnHost(serviceProjectIds []string, isProjectActive func(projectId string) (bool, error)) bool {
+	for _, serviceProjectId := range serviceProjectIds {
+		active, err := isProjectActive(serviceProjectId)
+		if err != nil {
+			logger.Printf("Failed to check status of service project [%s], assuming active for safety: %v", serviceProjectId, err)
+			return false
+		}
+		if active {
+			logger.Printf("Cannot release XPN host because service project [%s] is still active.", serviceProjectId)
+			return false
+		}
+	}
+	return true
+}
+
 func getListFromEnvAsMap(envVariableName string) map[string]bool {
 	envVar := os.Getenv(envVariableName)
 	listAsMap := make(map[string]bool)
@@ -505,6 +532,90 @@ func invoke(ctx context.Context) {
 	firewallPoliciesService := getFirewallPoliciesServiceOrTerminateExecution(ctx, client)
 	endpointService := getServiceManagementServiceOrTerminateExecution(ctx, client)
 	containerService := getContainerServiceOrTerminateExecution(ctx)
+
+	var computeService *compute.Service
+	if cleanUpSharedVPC {
+		computeService = getComputeServiceOrTerminateExecution(ctx, client)
+	}
+
+	isProjectActive := func(projectId string) (bool, error) {
+		proj, err := cloudResourceManagerService.Projects.Get(projectId).Context(ctx).Do()
+		if err != nil {
+			if gerr, ok := err.(*googleapi.Error); ok && gerr.Code == 404 {
+				return false, nil
+			}
+			return false, err
+		}
+		return proj.LifecycleState == LifecycleStateActiveRequested, nil
+	}
+
+	cleanUpSharedVPC := func(projectId string) {
+		if !cleanUpSharedVPC {
+			return
+		}
+
+		projectObj, err := computeService.Projects.Get(projectId).Context(ctx).Do()
+		if err != nil {
+			logger.Printf("Could not get Compute project [%s] for XPN check, skipping XPN cleanup: %v", projectId, err)
+			return
+		}
+		if projectObj.XpnProjectStatus != "HOST" {
+			return
+		}
+
+		logger.Printf("Checking for Shared VPC (XPN) resources in host project [%s]", projectId)
+
+		var serviceProjectIds []string
+		req := computeService.Projects.GetXpnResources(projectId)
+		err = req.Pages(ctx, func(page *compute.ProjectsGetXpnResources) error {
+			for _, res := range page.Resources {
+				if res.Id != "" {
+					serviceProjectIds = append(serviceProjectIds, res.Id)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			logger.Printf("Could not list XPN resources for host project [%s]: %v", projectId, err)
+			return
+		}
+
+		if !canReleaseXpnHost(serviceProjectIds, isProjectActive) {
+			logger.Printf("Deferring XPN host cleanup for project [%s] because one or more service projects are still active.", projectId)
+			return
+		}
+
+		for _, serviceId := range serviceProjectIds {
+			logger.Printf("Disabling XPN resource [%s] for project [%s]", serviceId, projectId)
+			if isDryRun {
+				logger.Printf("[DRY RUN] Would disable XPN resource for service project [%s] in host project [%s]", serviceId, projectId)
+				continue
+			}
+			op, err := computeService.Projects.DisableXpnResource(projectId, &compute.ProjectsDisableXpnResourceRequest{
+				XpnResource: &compute.XpnResourceId{
+					Id:   serviceId,
+					Type: "PROJECT",
+				},
+			}).Context(ctx).Do()
+			if err != nil {
+				logger.Printf("Error disabling XPN resource for service project [%s]: %v", serviceId, err)
+			} else {
+				logger.Printf("Successfully initiated disabling of XPN resource for service project [%s]. Operation: %s", serviceId, op.Name)
+			}
+		}
+
+		logger.Printf("Disabling project [%s] as an XPN host", projectId)
+		if isDryRun {
+			logger.Printf("[DRY RUN] Would disable XPN host for project [%s]", projectId)
+			return
+		}
+		op, err := computeService.Projects.DisableXpnHost(projectId).Context(ctx).Do()
+		if err != nil {
+			logger.Printf("Could not disable XPN host for project [%s]: %v", projectId, err)
+		} else {
+			logger.Printf("Successfully initiated disabling of XPN host for project [%s]. Operation: %s", projectId, op.Name)
+		}
+	}
 
 	removeLien := func(name string) {
 		logger.Printf("Try to remove lien [%s]", name)
@@ -802,6 +913,7 @@ func invoke(ctx context.Context) {
 			}
 			return
 		}
+		cleanUpSharedVPC(projectId)
 		err := removeProjectById(projectId)
 		if err != nil {
 			removeProjectEndpoints(projectId)

@@ -37,6 +37,7 @@ resource "google_organization_iam_member" "main" {
     "roles/cloudasset.owner",
     "roles/securitycenter.notificationConfigEditor",
     "roles/logging.configWriter",
+    "roles/compute.xpnAdmin",
   ])
 
   member = "serviceAccount:${google_service_account.project_cleaner_function.email}"
@@ -80,5 +81,6 @@ module "scheduled_project_cleaner" {
     BILLING_SINKS_PAGE_SIZE           = var.list_billing_sinks_page_size
     DRY_RUN                           = var.dry_run
     TARGET_EXCLUDED_FOLDERS           = jsonencode(var.target_excluded_folders)
+    CLEAN_UP_SHARED_VPC               = var.clean_up_shared_vpc
   }
 }

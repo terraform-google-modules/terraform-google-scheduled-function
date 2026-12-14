@@ -7,6 +7,7 @@ This is a simple utility that scans a GCP organization for projects matching cer
 - **Key-Value Pair Exclude:** Projects whose labels contain the provided key-value pair won't be marked for deletion.
 - **Folder ID:** Only projects under this Folder ID will be recursively marked for deletion.
 - **Folder ID Exclude:** Folders in this list (and their sub-folders/projects) won't be traversed or marked for deletion.
+- **Shared VPC (XPN):** If enabled, Shared VPC host and service project associations will be disabled before host project deletion once all associated service projects are deleted.
 
 All applicable criteria must be met for a project to be deleted.
 
@@ -21,6 +22,7 @@ The following environment variables may be specified to configure the cleanup ut
 | `CLEAN_UP_BILLING_SINKS` | Clean up Billing Account Sinks. | `bool` | n/a | yes |
 | `CLEAN_UP_CAI_FEEDS`| Clean up organization level Cloud Asset Inventory Feeds. | `bool` | n/a | yes |
 | `CLEAN_UP_SCC_NOTIFICATIONS` | Clean up organization level Security Command Center notifications. | `bool` | n/a | yes |
+| `CLEAN_UP_SHARED_VPC` | Disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. | `bool` | n/a | yes |
 | `CLEAN_UP_TAG_KEYS` | Clean up organization level Tag Keys. | `bool` | n/a | yes |
 | `DRY_RUN` | If `true`, the function will only log what it would delete without performing deletions. Required; exits fatally if unset. | `bool` | n/a | yes |
 | `MAX_PROJECT_AGE_HOURS` | The project age, in hours, at which point deletion should be considered | integer | n/a | yes |
