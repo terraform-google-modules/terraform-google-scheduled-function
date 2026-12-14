@@ -38,6 +38,7 @@ resource "google_organization_iam_member" "main" {
     "roles/securitycenter.notificationConfigEditor",
     "roles/logging.configWriter",
     "roles/accesscontextmanager.policyEditor",
+    "roles/compute.xpnAdmin",
   ])
 
   member = "serviceAccount:${google_service_account.project_cleaner_function.email}"
@@ -85,5 +86,6 @@ module "scheduled_project_cleaner" {
     CLEAN_UP_STALE_ACCESS_LEVELS      = var.clean_up_stale_access_levels
     ACCESS_POLICY_NAME                = var.access_policy_name
     PERIMETER_CLEANUP_FLAGS           = jsonencode(var.perimeter_cleanup_flags)
+    CLEAN_UP_SHARED_VPC               = var.clean_up_shared_vpc
   }
 }

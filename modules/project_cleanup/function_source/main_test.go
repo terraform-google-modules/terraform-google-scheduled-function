@@ -375,3 +375,40 @@ func TestIsAccessLevelInUse(t *testing.T) {
 		t.Errorf("Expected nil perimeters to return false, got true")
 	}
 }
+
+func TestCanReleaseXpnHost(t *testing.T) {
+	// 1. Empty list of service projects -> can release (true)
+	if !canReleaseXpnHost(nil, nil) {
+		t.Errorf("Expected canReleaseXpnHost(nil) to return true, got false")
+	}
+	if !canReleaseXpnHost([]string{}, nil) {
+		t.Errorf("Expected canReleaseXpnHost([]) to return true, got false")
+	}
+
+	// 2. All service projects deleted / inactive -> can release (true)
+	mockAllInactive := func(projectId string) (bool, error) {
+		return false, nil
+	}
+	if !canReleaseXpnHost([]string{"service-proj-1", "service-proj-2"}, mockAllInactive) {
+		t.Errorf("Expected canReleaseXpnHost to return true when all service projects are inactive, got false")
+	}
+
+	// 3. One or more service projects still active -> cannot release (false)
+	mockOneActive := func(projectId string) (bool, error) {
+		if projectId == "service-proj-2" {
+			return true, nil
+		}
+		return false, nil
+	}
+	if canReleaseXpnHost([]string{"service-proj-1", "service-proj-2"}, mockOneActive) {
+		t.Errorf("Expected canReleaseXpnHost to return false when a service project is active, got true")
+	}
+
+	// 4. Error querying service project status -> fail-safe cannot release (false)
+	mockQueryError := func(projectId string) (bool, error) {
+		return false, errors.New("API error checking project")
+	}
+	if canReleaseXpnHost([]string{"service-proj-1"}, mockQueryError) {
+		t.Errorf("Expected canReleaseXpnHost to return false on query error (fail-safe), got true")
+	}
+}

@@ -9,6 +9,7 @@ This is a simple utility that scans a GCP organization for projects matching cer
 - **Folder ID Exclude:** Folders in this list (and their sub-folders/projects) won't be traversed or marked for deletion.
 - **Service Perimeters:** Empty or obsolete VPC-SC Service Perimeters matching configured cleanup flags will be marked for deletion if all member projects no longer exist.
 - **Access Levels:** Stale VPC-SC Access Levels matching configured cleanup flags will be marked for deletion if they are unused by any Service Perimeter.
+- **Shared VPC (XPN):** If enabled, Shared VPC host and service project associations will be disabled before host project deletion once all associated service projects are deleted.
 
 All applicable criteria must be met for a project to be deleted.
 
@@ -25,6 +26,7 @@ The following environment variables may be specified to configure the cleanup ut
 | `CLEAN_UP_CAI_FEEDS`| Clean up organization level Cloud Asset Inventory Feeds. | `bool` | n/a | yes |
 | `CLEAN_UP_EMPTY_PERIMETERS` | Clean up empty or obsolete VPC-SC Service Perimeters. | `bool` | n/a | yes |
 | `CLEAN_UP_SCC_NOTIFICATIONS` | Clean up organization level Security Command Center notifications. | `bool` | n/a | yes |
+| `CLEAN_UP_SHARED_VPC` | Disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. | `bool` | n/a | yes |
 | `CLEAN_UP_STALE_ACCESS_LEVELS` | Clean up stale Access Levels unused by any Service Perimeter. | `bool` | n/a | yes |
 | `CLEAN_UP_TAG_KEYS` | Clean up organization level Tag Keys. | `bool` | n/a | yes |
 | `DRY_RUN` | If `true`, the function will only log what it would delete without performing deletions. Required; exits fatally if unset. | `bool` | n/a | yes |

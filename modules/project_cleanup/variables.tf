@@ -203,3 +203,9 @@ variable "perimeter_cleanup_flags" {
     error_message = "Flags in perimeter_cleanup_flags must not contain the '_' (underscore) character."
   }
 }
+
+variable "clean_up_shared_vpc" {
+  type        = bool
+  default     = false
+  description = "If true, the function will disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted."
+}
