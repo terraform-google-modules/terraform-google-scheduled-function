@@ -347,7 +347,7 @@ func getListFromEnv(envVariableName string) []string {
 	var stringList []string
 	err := json.Unmarshal([]byte(envVar), &stringList)
 	if err != nil {
-		logger.Printf("Failed to get list from [%s] env variable, error [%s]", envVariableName, err.Error())
+		logger.Fatalf("Failed to get list from [%s] env variable, error [%s]", envVariableName, err.Error())
 		return nil
 	}
 	logger.Printf("Got list [%v] from [%s] env variable", stringList, envVariableName)
@@ -371,9 +371,6 @@ func getAccessPolicyNameOrTerminateExecution() string {
 }
 
 func parseResourceCreationTime(description string, flags []string) (time.Time, bool) {
-	if description == "" || len(flags) == 0 {
-		return time.Time{}, false
-	}
 	var matchedFlag string
 	for _, flag := range flags {
 		if strings.HasPrefix(description, flag+"_") {
@@ -678,18 +675,18 @@ func invoke(ctx context.Context) {
 		return proj.LifecycleState == LifecycleStateActiveRequested, nil
 	}
 
-	cleanUpSharedVPC := func(projectId string) {
+	releaseSharedVPCHost := func(projectId string) bool {
 		if !cleanUpSharedVPC {
-			return
+			return true
 		}
 
 		projectObj, err := computeService.Projects.Get(projectId).Context(ctx).Do()
 		if err != nil {
 			logger.Printf("Could not get Compute project [%s] for XPN check, skipping XPN cleanup: %v", projectId, err)
-			return
+			return true
 		}
 		if projectObj.XpnProjectStatus != "HOST" {
-			return
+			return true
 		}
 
 		logger.Printf("Checking for Shared VPC (XPN) resources in host project [%s]", projectId)
@@ -706,20 +703,20 @@ func invoke(ctx context.Context) {
 		})
 		if err != nil {
 			logger.Printf("Could not list XPN resources for host project [%s]: %v", projectId, err)
-			return
+			return false
 		}
 
 		if !canReleaseXpnHost(serviceProjectIds, isProjectActive) {
 			logger.Printf("Deferring XPN host cleanup for project [%s] because one or more service projects are still active.", projectId)
-			return
+			return false
 		}
 
 		for _, serviceId := range serviceProjectIds {
-			logger.Printf("Disabling XPN resource [%s] for project [%s]", serviceId, projectId)
 			if isDryRun {
 				logger.Printf("[DRY RUN] Would disable XPN resource for service project [%s] in host project [%s]", serviceId, projectId)
 				continue
 			}
+			logger.Printf("Disabling XPN resource [%s] for project [%s]", serviceId, projectId)
 			op, err := computeService.Projects.DisableXpnResource(projectId, &compute.ProjectsDisableXpnResourceRequest{
 				XpnResource: &compute.XpnResourceId{
 					Id:   serviceId,
@@ -733,17 +730,18 @@ func invoke(ctx context.Context) {
 			}
 		}
 
-		logger.Printf("Disabling project [%s] as an XPN host", projectId)
 		if isDryRun {
 			logger.Printf("[DRY RUN] Would disable XPN host for project [%s]", projectId)
-			return
+			return true
 		}
+		logger.Printf("Disabling project [%s] as an XPN host", projectId)
 		op, err := computeService.Projects.DisableXpnHost(projectId).Context(ctx).Do()
 		if err != nil {
 			logger.Printf("Could not disable XPN host for project [%s]: %v", projectId, err)
 		} else {
 			logger.Printf("Successfully initiated disabling of XPN host for project [%s]. Operation: %s", projectId, op.Name)
 		}
+		return true
 	}
 
 	removeLien := func(name string) {
@@ -1042,7 +1040,9 @@ func invoke(ctx context.Context) {
 			}
 			return
 		}
-		cleanUpSharedVPC(projectId)
+		if !releaseSharedVPCHost(projectId) {
+			return
+		}
 		err := removeProjectById(projectId)
 		if err != nil {
 			removeProjectEndpoints(projectId)
@@ -1189,12 +1189,10 @@ func invoke(ctx context.Context) {
 				status := perimeter.Status
 				spec := perimeter.Spec
 
-				statusIsEmpty := status == nil || (len(status.AccessLevels) == 0 && len(status.Resources) == 0)
-				specIsEmpty := spec == nil || (len(spec.AccessLevels) == 0 && len(spec.Resources) == 0)
-				statusResourcesGone := status != nil && resourcesDoNotExist(status.Resources, searchActiveProjects)
-				specResourcesGone := spec != nil && resourcesDoNotExist(spec.Resources, searchActiveProjects)
+				statusGone := status == nil || resourcesDoNotExist(status.Resources, searchActiveProjects)
+				specGone := spec == nil || resourcesDoNotExist(spec.Resources, searchActiveProjects)
 
-				if (statusIsEmpty || statusResourcesGone) && (specIsEmpty || specResourcesGone) {
+				if statusGone && specGone {
 					logger.Printf("Perimeter [%s] is targeted, old enough, and empty.", perimeter.Name)
 					if isDryRun {
 						logger.Printf("[DRY RUN] Would delete Service Perimeter [%s]", perimeter.Name)

@@ -38,7 +38,7 @@ A service account with the necessary permissions listed in the [root module READ
 | clean\_up\_org\_level\_cai\_feeds | Clean up organization level Cloud Asset Inventory Feeds. | `bool` | `false` | no |
 | clean\_up\_org\_level\_scc\_notifications | Clean up organization level Security Command Center notifications. | `bool` | `false` | no |
 | clean\_up\_org\_level\_tag\_keys | Clean up organization level Tag Keys. | `bool` | `false` | no |
-| clean\_up\_shared\_vpc | If true, the function will disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. | `bool` | `false` | no |
+| clean\_up\_shared\_vpc | If true, the function will disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active. | `bool` | `false` | no |
 | clean\_up\_stale\_access\_levels | If true, the function will clean up stale Access Levels that are unused by any Service Perimeter. | `bool` | `false` | no |
 | dry\_run | If true, the cleanup function will only log what it would delete without performing deletions. | `bool` | `false` | no |
 | function\_timeout\_s | The amount of time in seconds allotted for the execution of the function. | `number` | `500` | no |

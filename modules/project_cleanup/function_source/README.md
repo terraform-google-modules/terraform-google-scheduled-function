@@ -7,9 +7,9 @@ This is a simple utility that scans a GCP organization for projects matching cer
 - **Key-Value Pair Exclude:** Projects whose labels contain the provided key-value pair won't be marked for deletion.
 - **Folder ID:** Only projects under this Folder ID will be recursively marked for deletion.
 - **Folder ID Exclude:** Folders in this list (and their sub-folders/projects) won't be traversed or marked for deletion.
-- **Service Perimeters:** Empty or obsolete VPC-SC Service Perimeters matching configured cleanup flags will be marked for deletion if all member projects no longer exist.
-- **Access Levels:** Stale VPC-SC Access Levels matching configured cleanup flags will be marked for deletion if they are unused by any Service Perimeter.
-- **Shared VPC (XPN):** If enabled, Shared VPC host and service project associations will be disabled before host project deletion once all associated service projects are deleted.
+- **Service Perimeters:** Empty or obsolete VPC-SC Service Perimeters whose member projects no longer exist will be marked for deletion if their description contains a flag from `PERIMETER_CLEANUP_FLAGS` with a timestamp older than `MAX_PROJECT_AGE_HOURS`. Perimeters with non-project resources are preserved.
+- **Access Levels:** Stale VPC-SC Access Levels unused by any Service Perimeter will be marked for deletion if their description contains a flag from `PERIMETER_CLEANUP_FLAGS` with a timestamp older than `MAX_PROJECT_AGE_HOURS`.
+- **Shared VPC (XPN):** If enabled, Shared VPC host and service project associations will be disabled before host project deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active.
 
 All applicable criteria must be met for a project to be deleted.
 
@@ -26,7 +26,7 @@ The following environment variables may be specified to configure the cleanup ut
 | `CLEAN_UP_CAI_FEEDS`| Clean up organization level Cloud Asset Inventory Feeds. | `bool` | n/a | yes |
 | `CLEAN_UP_EMPTY_PERIMETERS` | Clean up empty or obsolete VPC-SC Service Perimeters. | `bool` | n/a | yes |
 | `CLEAN_UP_SCC_NOTIFICATIONS` | Clean up organization level Security Command Center notifications. | `bool` | n/a | yes |
-| `CLEAN_UP_SHARED_VPC` | Disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. | `bool` | n/a | yes |
+| `CLEAN_UP_SHARED_VPC` | Disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active. | `bool` | n/a | yes |
 | `CLEAN_UP_STALE_ACCESS_LEVELS` | Clean up stale Access Levels unused by any Service Perimeter. | `bool` | n/a | yes |
 | `CLEAN_UP_TAG_KEYS` | Clean up organization level Tag Keys. | `bool` | n/a | yes |
 | `DRY_RUN` | If `true`, the function will only log what it would delete without performing deletions. Required; exits fatally if unset. | `bool` | n/a | yes |
@@ -47,3 +47,5 @@ The following environment variables may be specified to configure the cleanup ut
 
 This Cloud Function must be run as a Service Account with the `Organization Administrator` (`roles/resourcemanager.organizationAdmin`) role.
 If `CLEAN_UP_BILLING_SINKS` is enabled the Service Account running the Cloud Function needs role Logs Configuration Writer(`roles/logging.configWriter`) in the billing account `BILLING_ACCOUNT`.
+If `CLEAN_UP_EMPTY_PERIMETERS` or `CLEAN_UP_STALE_ACCESS_LEVELS` is enabled, the Service Account running the Cloud Function needs role Access Context Manager Policy Editor (`roles/accesscontextmanager.policyEditor`) in the organization.
+If `CLEAN_UP_SHARED_VPC` is enabled, the Service Account running the Cloud Function needs role Compute Shared VPC Admin (`roles/compute.xpnAdmin`) in the organization.
