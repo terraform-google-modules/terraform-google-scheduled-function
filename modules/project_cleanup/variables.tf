@@ -177,7 +177,7 @@ variable "clean_up_empty_perimeters" {
 variable "clean_up_stale_access_levels" {
   type        = bool
   default     = false
-  description = "If true, the function will clean up stale Access Levels that are unused by any Service Perimeter."
+  description = "If true, the function will clean up stale Access Levels that are unused by any Service Perimeter or other Access Level."
 }
 
 variable "access_policy_name" {

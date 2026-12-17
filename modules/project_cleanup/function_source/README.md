@@ -8,7 +8,7 @@ This is a simple utility that scans a GCP organization for projects matching cer
 - **Folder ID:** Only projects under this Folder ID will be recursively marked for deletion.
 - **Folder ID Exclude:** Folders in this list (and their sub-folders/projects) won't be traversed or marked for deletion.
 - **Service Perimeters:** Empty or obsolete VPC-SC Service Perimeters whose member projects no longer exist will be marked for deletion if their description contains a flag from `PERIMETER_CLEANUP_FLAGS` with a timestamp older than `MAX_PROJECT_AGE_HOURS`. Perimeters with non-project resources are preserved.
-- **Access Levels:** Stale VPC-SC Access Levels unused by any Service Perimeter will be marked for deletion if their description contains a flag from `PERIMETER_CLEANUP_FLAGS` with a timestamp older than `MAX_PROJECT_AGE_HOURS`.
+- **Access Levels:** Stale VPC-SC Access Levels unused by any Service Perimeter or other Access Level will be marked for deletion if their description contains a flag from `PERIMETER_CLEANUP_FLAGS` with a timestamp older than `MAX_PROJECT_AGE_HOURS`.
 - **Shared VPC (XPN):** If enabled, Shared VPC host and service project associations will be disabled before host project deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active.
 
 All applicable criteria must be met for a project to be deleted.
@@ -27,7 +27,7 @@ The following environment variables may be specified to configure the cleanup ut
 | `CLEAN_UP_EMPTY_PERIMETERS` | Clean up empty or obsolete VPC-SC Service Perimeters. | `bool` | n/a | yes |
 | `CLEAN_UP_SCC_NOTIFICATIONS` | Clean up organization level Security Command Center notifications. | `bool` | n/a | yes |
 | `CLEAN_UP_SHARED_VPC` | Disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active. | `bool` | n/a | yes |
-| `CLEAN_UP_STALE_ACCESS_LEVELS` | Clean up stale Access Levels unused by any Service Perimeter. | `bool` | n/a | yes |
+| `CLEAN_UP_STALE_ACCESS_LEVELS` | Clean up stale Access Levels unused by any Service Perimeter or other Access Level. | `bool` | n/a | yes |
 | `CLEAN_UP_TAG_KEYS` | Clean up organization level Tag Keys. | `bool` | n/a | yes |
 | `DRY_RUN` | If `true`, the function will only log what it would delete without performing deletions. Required; exits fatally if unset. | `bool` | n/a | yes |
 | `MAX_PROJECT_AGE_HOURS` | The resource age, in hours, at which point deletion should be considered | integer | n/a | yes |
