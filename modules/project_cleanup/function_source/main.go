@@ -1105,14 +1105,6 @@ func invoke(ctx context.Context) {
 
 	cleanupProjectById := func(projectId string) {
 		logger.Printf("Try to remove project [%s]", projectId)
-		if clusters := removeProjectClusters(projectId); clusters != 0 {
-			if isDryRun {
-				logger.Printf("[DRY RUN] Would defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
-			} else {
-				logger.Printf("Defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
-			}
-			return
-		}
 		err := removeProjectById(projectId)
 		if err != nil {
 			removeProjectEndpoints(projectId)
@@ -1126,6 +1118,14 @@ func invoke(ctx context.Context) {
 	}
 
 	removeProjectWithLiens := func(projectId string) {
+		if clusters := removeProjectClusters(projectId); clusters != 0 {
+			if isDryRun {
+				logger.Printf("[DRY RUN] Would defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
+			} else {
+				logger.Printf("Defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
+			}
+			return
+		}
 		if !releaseSharedVPCHost(projectId) {
 			return
 		}
