@@ -419,9 +419,6 @@ func resourcesDoNotExist(resources []string, isPresent func(resource string) (bo
 	if len(resources) == 0 {
 		return true
 	}
-	if isPresent == nil {
-		return false
-	}
 	for _, resource := range resources {
 		parts := strings.Split(resource, "/")
 		if len(parts) != 2 || parts[0] != "projects" {
