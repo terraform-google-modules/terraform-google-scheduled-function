@@ -24,6 +24,7 @@ import (
 	"google.golang.org/api/accesscontextmanager/v1"
 	cloudresourcemanager2 "google.golang.org/api/cloudresourcemanager/v2"
 	cloudresourcemanager3 "google.golang.org/api/cloudresourcemanager/v3"
+	"google.golang.org/api/googleapi"
 )
 
 func TestGetListFromEnvAsMap_Parsing(t *testing.T) {
@@ -285,6 +286,53 @@ func TestParseResourceCreationTime(t *testing.T) {
 	}
 }
 
+func TestIsProjectPresent(t *testing.T) {
+	// 1. 404 Not Found -> present = false, err = nil
+	mockGet404 := func(name string) (*cloudresourcemanager3.Project, error) {
+		return nil, &googleapi.Error{Code: 404, Message: "Not Found"}
+	}
+	present, err := isProjectPresent("projects/123456", mockGet404)
+	if err != nil || present {
+		t.Errorf("Expected isProjectPresent to return (false, nil) on 404, got (%v, %v)", present, err)
+	}
+
+	// 2. ACTIVE project -> present = true, err = nil
+	mockGetActive := func(name string) (*cloudresourcemanager3.Project, error) {
+		return &cloudresourcemanager3.Project{ProjectId: "active-proj", State: "ACTIVE"}, nil
+	}
+	present, err = isProjectPresent("projects/123456", mockGetActive)
+	if err != nil || !present {
+		t.Errorf("Expected isProjectPresent to return (true, nil) for ACTIVE project, got (%v, %v)", present, err)
+	}
+
+	// 3. DELETE_REQUESTED project -> present = false, err = nil
+	mockGetDeleteRequested := func(name string) (*cloudresourcemanager3.Project, error) {
+		return &cloudresourcemanager3.Project{ProjectId: "deleting-proj", State: "DELETE_REQUESTED"}, nil
+	}
+	present, err = isProjectPresent("projects/123456", mockGetDeleteRequested)
+	if err != nil || present {
+		t.Errorf("Expected isProjectPresent to return (false, nil) for DELETE_REQUESTED project, got (%v, %v)", present, err)
+	}
+
+	// 4. 403 Forbidden -> fail-safe: present = true, err != nil
+	mockGet403 := func(name string) (*cloudresourcemanager3.Project, error) {
+		return nil, &googleapi.Error{Code: 403, Message: "Permission Denied"}
+	}
+	present, err = isProjectPresent("projects/123456", mockGet403)
+	if err == nil || !present {
+		t.Errorf("Expected isProjectPresent to return (true, err) on 403, got (%v, %v)", present, err)
+	}
+
+	// 5. Generic error -> fail-safe: present = true, err != nil
+	mockGetGenericErr := func(name string) (*cloudresourcemanager3.Project, error) {
+		return nil, errors.New("network timeout")
+	}
+	present, err = isProjectPresent("projects/123456", mockGetGenericErr)
+	if err == nil || !present {
+		t.Errorf("Expected isProjectPresent to return (true, err) on generic error, got (%v, %v)", present, err)
+	}
+}
+
 func TestResourcesDoNotExist(t *testing.T) {
 	// 1. Empty resources list -> returns true (empty is considered gone)
 	if !resourcesDoNotExist(nil, nil) {
@@ -301,35 +349,33 @@ func TestResourcesDoNotExist(t *testing.T) {
 	}
 
 	// 3. Mixed resources containing non-project -> returns false
+	mockIsPresentFalse := func(resource string) (bool, error) {
+		return false, nil
+	}
 	mixedResources := []string{"projects/1234567890", vpcResource}
-	if resourcesDoNotExist(mixedResources, nil) {
+	if resourcesDoNotExist(mixedResources, mockIsPresentFalse) {
 		t.Errorf("Expected mixed resources with non-project to return false, got true")
 	}
 
-	// 4. Projects deleted (search returns 0 active projects) -> returns true
-	mockSearchEmpty := func(query string) ([]*cloudresourcemanager3.Project, error) {
-		return []*cloudresourcemanager3.Project{}, nil
-	}
-	if !resourcesDoNotExist([]string{"projects/1234567890", "projects/9876543210"}, mockSearchEmpty) {
-		t.Errorf("Expected resourcesDoNotExist to return true when search returns 0 projects, got false")
+	// 4. Projects deleted (isPresent returns false, nil) -> returns true
+	if !resourcesDoNotExist([]string{"projects/1234567890", "projects/9876543210"}, mockIsPresentFalse) {
+		t.Errorf("Expected resourcesDoNotExist to return true when all projects are gone, got false")
 	}
 
-	// 5. Projects still active (search returns active project) -> returns false
-	mockSearchActive := func(query string) ([]*cloudresourcemanager3.Project, error) {
-		return []*cloudresourcemanager3.Project{
-			{ProjectId: "active-proj-1", State: "ACTIVE"},
-		}, nil
+	// 5. Project still active (isPresent returns true, nil) -> returns false
+	mockIsPresentTrue := func(resource string) (bool, error) {
+		return true, nil
 	}
-	if resourcesDoNotExist([]string{"projects/1234567890"}, mockSearchActive) {
-		t.Errorf("Expected resourcesDoNotExist to return false when search returns active project, got true")
+	if resourcesDoNotExist([]string{"projects/1234567890"}, mockIsPresentTrue) {
+		t.Errorf("Expected resourcesDoNotExist to return false when project is active, got true")
 	}
 
-	// 6. Search error -> returns false (fail-safe)
-	mockSearchError := func(query string) ([]*cloudresourcemanager3.Project, error) {
-		return nil, errors.New("API search failure")
+	// 6. Project check error -> returns false (fail-safe)
+	mockIsPresentError := func(resource string) (bool, error) {
+		return true, errors.New("API get failure")
 	}
-	if resourcesDoNotExist([]string{"projects/1234567890"}, mockSearchError) {
-		t.Errorf("Expected resourcesDoNotExist to return false on search error, got true")
+	if resourcesDoNotExist([]string{"projects/1234567890"}, mockIsPresentError) {
+		t.Errorf("Expected resourcesDoNotExist to return false on check error, got true")
 	}
 }
 
@@ -341,10 +387,32 @@ func TestIsAccessLevelInUse(t *testing.T) {
 				AccessLevels: []string{
 					"accessPolicies/123/accessLevels/level_in_status",
 				},
+				IngressPolicies: []*accesscontextmanager.IngressPolicy{
+					{
+						IngressFrom: &accesscontextmanager.IngressFrom{
+							Sources: []*accesscontextmanager.IngressSource{
+								{
+									AccessLevel: "accessPolicies/123/accessLevels/level_in_ingress",
+								},
+							},
+						},
+					},
+				},
 			},
 			Spec: &accesscontextmanager.ServicePerimeterConfig{
 				AccessLevels: []string{
 					"accessPolicies/123/accessLevels/level_in_spec",
+				},
+				EgressPolicies: []*accesscontextmanager.EgressPolicy{
+					{
+						EgressFrom: &accesscontextmanager.EgressFrom{
+							Sources: []*accesscontextmanager.EgressSource{
+								{
+									AccessLevel: "accessPolicies/123/accessLevels/level_in_egress",
+								},
+							},
+						},
+					},
 				},
 			},
 		},
@@ -355,24 +423,58 @@ func TestIsAccessLevelInUse(t *testing.T) {
 		},
 	}
 
-	// 1. Level in Status -> in use (true)
-	if !isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_status", perimeters) {
+	allAccessLevels := []*accesscontextmanager.AccessLevel{
+		{
+			Name: "accessPolicies/123/accessLevels/parent_level",
+			Basic: &accesscontextmanager.BasicLevel{
+				Conditions: []*accesscontextmanager.Condition{
+					{
+						RequiredAccessLevels: []string{
+							"accessPolicies/123/accessLevels/level_in_required",
+						},
+					},
+				},
+			},
+		},
+		{
+			Name:  "accessPolicies/123/accessLevels/stale_level",
+			Basic: nil,
+		},
+	}
+
+	// 1. Level in Status.AccessLevels -> in use (true)
+	if !isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_status", perimeters, allAccessLevels) {
 		t.Errorf("Expected level_in_status to be reported as in use, got false")
 	}
 
-	// 2. Level in Spec -> in use (true)
-	if !isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_spec", perimeters) {
+	// 2. Level in Spec.AccessLevels -> in use (true)
+	if !isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_spec", perimeters, allAccessLevels) {
 		t.Errorf("Expected level_in_spec to be reported as in use, got false")
 	}
 
-	// 3. Level not in any perimeter -> stale / not in use (false)
-	if isAccessLevelInUse("accessPolicies/123/accessLevels/stale_level", perimeters) {
+	// 3. Level in IngressPolicy Sources -> in use (true)
+	if !isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_ingress", perimeters, allAccessLevels) {
+		t.Errorf("Expected level_in_ingress to be reported as in use, got false")
+	}
+
+	// 4. Level in EgressPolicy Sources -> in use (true)
+	if !isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_egress", perimeters, allAccessLevels) {
+		t.Errorf("Expected level_in_egress to be reported as in use, got false")
+	}
+
+	// 5. Level in another AccessLevel's RequiredAccessLevels -> in use (true)
+	if !isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_required", perimeters, allAccessLevels) {
+		t.Errorf("Expected level_in_required to be reported as in use, got false")
+	}
+
+	// 6. Level not in any perimeter or required list -> stale / not in use (false)
+	if isAccessLevelInUse("accessPolicies/123/accessLevels/stale_level", perimeters, allAccessLevels) {
 		t.Errorf("Expected stale_level to be reported as not in use, got true")
 	}
 
-	// 4. Empty perimeters slice -> not in use (false)
-	if isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_status", nil) {
-		t.Errorf("Expected nil perimeters to return false, got true")
+	// 7. Empty slices -> not in use (false)
+	if isAccessLevelInUse("accessPolicies/123/accessLevels/level_in_status", nil, nil) {
+		t.Errorf("Expected nil slices to return false, got true")
 	}
 }
 

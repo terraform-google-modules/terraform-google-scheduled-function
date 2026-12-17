@@ -390,42 +390,103 @@ func parseResourceCreationTime(description string, flags []string) (time.Time, b
 	return parsedTime, true
 }
 
-func resourcesDoNotExist(resources []string, searchProjects func(query string) ([]*cloudresourcemanager3.Project, error)) bool {
+func isAccessNotConfiguredError(err error) bool {
+	if gerr, ok := err.(*googleapi.Error); ok {
+		for _, item := range gerr.Errors {
+			if item.Reason == "accessNotConfigured" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isProjectPresent(resource string, getProject func(name string) (*cloudresourcemanager3.Project, error)) (bool, error) {
+	proj, err := getProject(resource)
+	if err != nil {
+		if gerr, ok := err.(*googleapi.Error); ok && gerr.Code == 404 {
+			return false, nil
+		}
+		return true, err
+	}
+	if proj.State == "ACTIVE" {
+		return true, nil
+	}
+	return false, nil
+}
+
+func resourcesDoNotExist(resources []string, isPresent func(resource string) (bool, error)) bool {
 	if len(resources) == 0 {
 		return true
 	}
-	var queryParts []string
+	if isPresent == nil {
+		return false
+	}
 	for _, resource := range resources {
 		parts := strings.Split(resource, "/")
-		if len(parts) == 2 && parts[0] == "projects" {
-			projectNumber := parts[1]
-			queryParts = append(queryParts, fmt.Sprintf("(projectNumber=%s AND state=ACTIVE)", projectNumber))
-		} else {
+		if len(parts) != 2 || parts[0] != "projects" {
 			// Non-project resource (e.g. VPC network) -> treat as existing to be safe
 			return false
 		}
+		present, err := isPresent(resource)
+		if err != nil {
+			logger.Printf("Failed to check project [%s], assuming it exists: %v", resource, err)
+			return false
+		}
+		if present {
+			return false
+		}
 	}
-	query := strings.Join(queryParts, " OR ")
-	projects, err := searchProjects(query)
-	if err != nil {
-		logger.Printf("Failed to search for projects with query [%s], assuming they exist to be safe. Error: %v", query, err)
-		return false
-	}
-	return len(projects) == 0
+	return true
 }
 
-func isAccessLevelInUse(levelName string, perimeters []*accesscontextmanager.ServicePerimeter) bool {
-	for _, perimeter := range perimeters {
-		if perimeter.Status != nil {
-			for _, l := range perimeter.Status.AccessLevels {
-				if l == levelName {
+func isLevelInPerimeterConfig(levelName string, config *accesscontextmanager.ServicePerimeterConfig) bool {
+	if config == nil {
+		return false
+	}
+	for _, l := range config.AccessLevels {
+		if l == levelName {
+			return true
+		}
+	}
+	for _, ingress := range config.IngressPolicies {
+		if ingress.IngressFrom != nil {
+			for _, source := range ingress.IngressFrom.Sources {
+				if source.AccessLevel == levelName {
 					return true
 				}
 			}
 		}
-		if perimeter.Spec != nil {
-			for _, l := range perimeter.Spec.AccessLevels {
-				if l == levelName {
+	}
+	for _, egress := range config.EgressPolicies {
+		if egress.EgressFrom != nil {
+			for _, source := range egress.EgressFrom.Sources {
+				if source.AccessLevel == levelName {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isAccessLevelInUse(
+	levelName string,
+	perimeters []*accesscontextmanager.ServicePerimeter,
+	allLevels []*accesscontextmanager.AccessLevel,
+) bool {
+	for _, perimeter := range perimeters {
+		if isLevelInPerimeterConfig(levelName, perimeter.Status) || isLevelInPerimeterConfig(levelName, perimeter.Spec) {
+			return true
+		}
+	}
+	for _, otherLevel := range allLevels {
+		if otherLevel.Name == levelName || otherLevel.Basic == nil {
+			continue
+		}
+		for _, condition := range otherLevel.Basic.Conditions {
+			for _, reqLevel := range condition.RequiredAccessLevels {
+				if reqLevel == levelName {
 					return true
 				}
 			}
@@ -682,8 +743,12 @@ func invoke(ctx context.Context) {
 
 		projectObj, err := computeService.Projects.Get(projectId).Context(ctx).Do()
 		if err != nil {
-			logger.Printf("Could not get Compute project [%s] for XPN check, skipping XPN cleanup: %v", projectId, err)
-			return true
+			if isAccessNotConfiguredError(err) {
+				logger.Printf("Compute API is not enabled for project [%s], skipping XPN check.", projectId)
+				return true
+			}
+			logger.Printf("Could not get Compute project [%s] for XPN check, deferring project cleanup: %v", projectId, err)
+			return false
 		}
 		if projectObj.XpnProjectStatus != "HOST" {
 			return true
@@ -1156,14 +1221,10 @@ func invoke(ctx context.Context) {
 		projectsV3Service = getProjectsV3ServiceOrTerminateExecution(ctx, client)
 	}
 
-	searchActiveProjects := func(query string) ([]*cloudresourcemanager3.Project, error) {
-		var activeProjects []*cloudresourcemanager3.Project
-		req := projectsV3Service.Projects.Search().Query(query)
-		err := req.Pages(ctx, func(page *cloudresourcemanager3.SearchProjectsResponse) error {
-			activeProjects = append(activeProjects, page.Projects...)
-			return nil
+	checkProjectPresent := func(resource string) (bool, error) {
+		return isProjectPresent(resource, func(name string) (*cloudresourcemanager3.Project, error) {
+			return projectsV3Service.Projects.Get(name).Context(ctx).Do()
 		})
-		return activeProjects, err
 	}
 
 	cleanEmptyPerimeters := func() {
@@ -1189,8 +1250,8 @@ func invoke(ctx context.Context) {
 				status := perimeter.Status
 				spec := perimeter.Spec
 
-				statusGone := status == nil || resourcesDoNotExist(status.Resources, searchActiveProjects)
-				specGone := spec == nil || resourcesDoNotExist(spec.Resources, searchActiveProjects)
+				statusGone := status == nil || resourcesDoNotExist(status.Resources, checkProjectPresent)
+				specGone := spec == nil || resourcesDoNotExist(spec.Resources, checkProjectPresent)
 
 				if statusGone && specGone {
 					logger.Printf("Perimeter [%s] is targeted, old enough, and empty.", perimeter.Name)
@@ -1227,38 +1288,42 @@ func invoke(ctx context.Context) {
 			return
 		}
 
+		var allAccessLevels []*accesscontextmanager.AccessLevel
 		listAccessLevelsReq := accessContextManagerService.AccessPolicies.AccessLevels.List(accessPolicyName)
 		err = listAccessLevelsReq.Pages(ctx, func(page *accesscontextmanager.ListAccessLevelsResponse) error {
-			for _, level := range page.AccessLevels {
-				createdAt, ok := parseResourceCreationTime(level.Description, perimeterCleanupFlags)
-				if !ok {
-					logger.Printf("Access Level [%s] does not match any cleanup flag with valid timestamp, skipping.", level.Name)
-					continue
-				}
-
-				if !createdAt.Before(resourceCreationCutoff) {
-					logger.Printf("Access Level [%s] created at [%s] is not older than cutoff [%s], skipping.", level.Name, createdAt, resourceCreationCutoff)
-					continue
-				}
-
-				if !isAccessLevelInUse(level.Name, allPerimeters) {
-					logger.Printf("Access Level [%s] is targeted, old enough, and not in use by any Service Perimeter.", level.Name)
-					if isDryRun {
-						logger.Printf("[DRY RUN] Would delete Access Level [%s]", level.Name)
-					} else {
-						_, err := accessContextManagerService.AccessPolicies.AccessLevels.Delete(level.Name).Context(ctx).Do()
-						if err != nil {
-							logger.Printf("Error deleting Access Level [%s]: %v", level.Name, err)
-						} else {
-							logger.Printf("Successfully deleted Access Level [%s]", level.Name)
-						}
-					}
-				}
-			}
+			allAccessLevels = append(allAccessLevels, page.AccessLevels...)
 			return nil
 		})
 		if err != nil {
 			logger.Printf("Failed to list Access Levels for [%s], error [%s]", accessPolicyName, err.Error())
+			return
+		}
+
+		for _, level := range allAccessLevels {
+			createdAt, ok := parseResourceCreationTime(level.Description, perimeterCleanupFlags)
+			if !ok {
+				logger.Printf("Access Level [%s] does not match any cleanup flag with valid timestamp, skipping.", level.Name)
+				continue
+			}
+
+			if !createdAt.Before(resourceCreationCutoff) {
+				logger.Printf("Access Level [%s] created at [%s] is not older than cutoff [%s], skipping.", level.Name, createdAt, resourceCreationCutoff)
+				continue
+			}
+
+			if !isAccessLevelInUse(level.Name, allPerimeters, allAccessLevels) {
+				logger.Printf("Access Level [%s] is targeted, old enough, and not in use by any Service Perimeter or Access Level.", level.Name)
+				if isDryRun {
+					logger.Printf("[DRY RUN] Would delete Access Level [%s]", level.Name)
+				} else {
+					_, err := accessContextManagerService.AccessPolicies.AccessLevels.Delete(level.Name).Context(ctx).Do()
+					if err != nil {
+						logger.Printf("Error deleting Access Level [%s]: %v", level.Name, err)
+					} else {
+						logger.Printf("Successfully deleted Access Level [%s]", level.Name)
+					}
+				}
+			}
 		}
 	}
 
