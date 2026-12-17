@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -549,5 +550,167 @@ func TestCanReleaseXpnHost(t *testing.T) {
 	}
 	if canReleaseXpnHost([]string{"service-proj-1"}, mockQueryError) {
 		t.Errorf("Expected canReleaseXpnHost to return false on query error (fail-safe), got true")
+	}
+}
+
+func TestCanDeleteScopedPolicy(t *testing.T) {
+	tests := []struct {
+		name           string
+		scopes         []string
+		isResourceGone func(string) bool
+		expected       bool
+	}{
+		{
+			name:   "root org policy with empty scopes is never deleted",
+			scopes: []string{},
+			isResourceGone: func(scope string) bool {
+				return true
+			},
+			expected: false,
+		},
+		{
+			name:   "scoped policy with single deleted folder scope is deleted",
+			scopes: []string{"folders/123456789"},
+			isResourceGone: func(scope string) bool {
+				return scope == "folders/123456789"
+			},
+			expected: true,
+		},
+		{
+			name:   "scoped policy with single deleted project scope is deleted",
+			scopes: []string{"projects/123456789012"},
+			isResourceGone: func(scope string) bool {
+				return scope == "projects/123456789012"
+			},
+			expected: true,
+		},
+		{
+			name:   "scoped policy with multiple deleted scopes is deleted",
+			scopes: []string{"folders/111", "projects/222", "folders/333"},
+			isResourceGone: func(scope string) bool {
+				return true
+			},
+			expected: true,
+		},
+		{
+			name:   "scoped policy with one active scope and one deleted scope is retained",
+			scopes: []string{"folders/111", "projects/222"},
+			isResourceGone: func(scope string) bool {
+				return scope == "folders/111" // projects/222 is active (false)
+			},
+			expected: false,
+		},
+		{
+			name:   "scoped policy with all active scopes is retained",
+			scopes: []string{"folders/111", "folders/222"},
+			isResourceGone: func(scope string) bool {
+				return false
+			},
+			expected: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := canDeleteScopedPolicy(tc.scopes, tc.isResourceGone)
+			if got != tc.expected {
+				t.Errorf("canDeleteScopedPolicy(%v) = %v, expected %v", tc.scopes, got, tc.expected)
+			}
+		})
+	}
+}
+
+func TestIsScopeResourceGone(t *testing.T) {
+	tests := []struct {
+		name                     string
+		scope                    string
+		getFolderState           func(string) (string, error)
+		isProjectDeleteRequested func(string) bool
+		expected                 bool
+	}{
+		{
+			name:  "folder with DELETE_REQUESTED state returns true",
+			scope: "folders/123",
+			getFolderState: func(id string) (string, error) {
+				return "DELETE_REQUESTED", nil
+			},
+			expected: true,
+		},
+		{
+			name:  "folder with ACTIVE state returns false",
+			scope: "folders/123",
+			getFolderState: func(id string) (string, error) {
+				return "ACTIVE", nil
+			},
+			expected: false,
+		},
+		{
+			name:  "folder API error returns false (fail-safe)",
+			scope: "folders/123",
+			getFolderState: func(id string) (string, error) {
+				return "", errors.New("API failure")
+			},
+			expected: false,
+		},
+		{
+			name:  "project in DELETE_REQUESTED state returns true",
+			scope: "projects/456",
+			isProjectDeleteRequested: func(num string) bool {
+				return num == "456"
+			},
+			expected: true,
+		},
+		{
+			name:  "project active returns false",
+			scope: "projects/456",
+			isProjectDeleteRequested: func(num string) bool {
+				return false
+			},
+			expected: false,
+		},
+		{
+			name:     "unrecognized scope prefix returns false",
+			scope:    "organizations/789",
+			expected: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := isScopeResourceGone(tc.scope, tc.getFolderState, tc.isProjectDeleteRequested)
+			if got != tc.expected {
+				t.Errorf("isScopeResourceGone(%q) = %v, expected %v", tc.scope, got, tc.expected)
+			}
+		})
+	}
+}
+
+func TestProcessScopedAccessPolicies(t *testing.T) {
+	policies := []*accesscontextmanager.AccessPolicy{
+		{Name: "accessPolicies/1", Title: "ci-orphaned", Scopes: []string{"folders/1"}},
+		{Name: "accessPolicies/2", Title: "prod-orphaned", Scopes: []string{"folders/2"}},
+		{Name: "accessPolicies/3", Title: "ci-active", Scopes: []string{"folders/3"}},
+		{Name: "accessPolicies/4", Title: "ci-root", Scopes: []string{}},
+	}
+	included := []*regexp.Regexp{regexp.MustCompile("^ci-")}
+	isResourceGone := func(scope string) bool {
+		return scope != "folders/3"
+	}
+
+	var deleted []string
+	deletePolicy := func(name string) (*accesscontextmanager.Operation, error) {
+		deleted = append(deleted, name)
+		return &accesscontextmanager.Operation{Name: "operations/" + name}, nil
+	}
+
+	processScopedAccessPolicies(policies, included, false, isResourceGone, deletePolicy)
+	if expected := []string{"accessPolicies/1"}; !reflect.DeepEqual(deleted, expected) {
+		t.Errorf("Expected deleted policies %v, got %v", expected, deleted)
+	}
+
+	deleted = nil
+	processScopedAccessPolicies(policies, included, true, isResourceGone, deletePolicy)
+	if len(deleted) != 0 {
+		t.Errorf("Expected no deletions in dry-run mode, got %v", deleted)
 	}
 }

@@ -39,7 +39,7 @@ resource "google_organization_iam_member" "main" {
       "roles/securitycenter.notificationConfigEditor",
       "roles/logging.configWriter",
     ],
-    var.clean_up_empty_perimeters || var.clean_up_stale_access_levels ? ["roles/accesscontextmanager.policyEditor"] : [],
+    var.clean_up_empty_perimeters || var.clean_up_stale_access_levels || var.clean_up_scoped_access_policies ? ["roles/accesscontextmanager.policyEditor"] : [],
     var.clean_up_shared_vpc ? ["roles/compute.xpnAdmin"] : [],
   ))
 
@@ -89,5 +89,7 @@ module "scheduled_project_cleaner" {
     ACCESS_POLICY_NAME                = var.access_policy_name
     PERIMETER_CLEANUP_FLAGS           = jsonencode(var.perimeter_cleanup_flags)
     CLEAN_UP_SHARED_VPC               = var.clean_up_shared_vpc
+    CLEAN_UP_SCOPED_ACCESS_POLICIES   = var.clean_up_scoped_access_policies
+    TARGET_INCLUDED_SCOPED_POLICIES   = jsonencode(var.target_included_scoped_policies)
   }
 }
