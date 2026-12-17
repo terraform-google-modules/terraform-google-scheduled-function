@@ -18,6 +18,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,11 +74,15 @@ func TestGetListFromEnvAsMap_InvalidFolderID(t *testing.T) {
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestGetListFromEnvAsMap_InvalidFolderID")
 	cmd.Env = append(os.Environ(), "BE_CRASHER=1")
-	err := cmd.Run()
+	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok && !e.Success() {
+		expectedErr := "Invalid folder id [invalid-folder-id]"
+		if !strings.Contains(string(out), expectedErr) {
+			t.Fatalf("Process failed as expected, but output %q did not contain %q", string(out), expectedErr)
+		}
 		return // Exited with failure as expected (fail-closed)
 	}
-	t.Fatalf("Process ran with err %v, expected exit status failure for invalid folder ID", err)
+	t.Fatalf("Process ran with err %v, expected exit status failure for invalid folder ID. Output: %s", err, string(out))
 }
 
 func TestGetListFromEnvAsMap_MalformedJSON(t *testing.T) {
@@ -89,11 +95,15 @@ func TestGetListFromEnvAsMap_MalformedJSON(t *testing.T) {
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestGetListFromEnvAsMap_MalformedJSON")
 	cmd.Env = append(os.Environ(), "BE_CRASHER=1")
-	err := cmd.Run()
+	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok && !e.Success() {
+		expectedErr := "Failed to get list from [TEST_MALFORMED_JSON]"
+		if !strings.Contains(string(out), expectedErr) {
+			t.Fatalf("Process failed as expected, but output %q did not contain %q", string(out), expectedErr)
+		}
 		return // Exited with failure as expected (fail-closed)
 	}
-	t.Fatalf("Process ran with err %v, expected exit status failure for malformed JSON", err)
+	t.Fatalf("Process ran with err %v, expected exit status failure for malformed JSON. Output: %s", err, string(out))
 }
 
 func TestProcessFolderTree_NestedFolderExclusion(t *testing.T) {
@@ -211,11 +221,15 @@ func TestGetAccessPolicyNameOrTerminateExecution_EmptyWhenEnabled(t *testing.T) 
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestGetAccessPolicyNameOrTerminateExecution_EmptyWhenEnabled")
 	cmd.Env = append(os.Environ(), "BE_CRASHER=1", "CLEAN_UP_EMPTY_PERIMETERS=true", "ACCESS_POLICY_NAME=")
-	err := cmd.Run()
+	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok && !e.Success() {
+		expectedErr := "If perimeter or access level clean up is enabled, access policy name should not be empty"
+		if !strings.Contains(string(out), expectedErr) {
+			t.Fatalf("Process failed as expected, but output %q did not contain %q", string(out), expectedErr)
+		}
 		return // Exited with failure as expected (fail-closed)
 	}
-	t.Fatalf("Process ran with err %v, expected exit status failure when ACCESS_POLICY_NAME is empty and cleanup is enabled", err)
+	t.Fatalf("Process ran with err %v, expected exit status failure when ACCESS_POLICY_NAME is empty and cleanup is enabled. Output: %s", err, string(out))
 }
 
 func TestGetAccessPolicyNameOrTerminateExecution_Invalid(t *testing.T) {
@@ -227,11 +241,15 @@ func TestGetAccessPolicyNameOrTerminateExecution_Invalid(t *testing.T) {
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestGetAccessPolicyNameOrTerminateExecution_Invalid")
 	cmd.Env = append(os.Environ(), "BE_CRASHER=1")
-	err := cmd.Run()
+	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok && !e.Success() {
+		expectedErr := "Invalid access policy name [invalid-policy-name]"
+		if !strings.Contains(string(out), expectedErr) {
+			t.Fatalf("Process failed as expected, but output %q did not contain %q", string(out), expectedErr)
+		}
 		return // Exited with failure as expected (fail-closed)
 	}
-	t.Fatalf("Process ran with err %v, expected exit status failure for invalid access policy name", err)
+	t.Fatalf("Process ran with err %v, expected exit status failure for invalid access policy name. Output: %s", err, string(out))
 }
 
 func TestParseResourceCreationTime(t *testing.T) {
@@ -287,11 +305,20 @@ func TestParseResourceCreationTime(t *testing.T) {
 }
 
 func TestIsProjectPresent(t *testing.T) {
+	expectName := func(get func(name string) (*cloudresourcemanager3.Project, error)) func(name string) (*cloudresourcemanager3.Project, error) {
+		return func(name string) (*cloudresourcemanager3.Project, error) {
+			if name != "projects/123456" {
+				t.Errorf("Expected Get to be called with %q, got %q", "projects/123456", name)
+			}
+			return get(name)
+		}
+	}
+
 	// 1. 404 Not Found -> present = false, err = nil
 	mockGet404 := func(name string) (*cloudresourcemanager3.Project, error) {
 		return nil, &googleapi.Error{Code: 404, Message: "Not Found"}
 	}
-	present, err := isProjectPresent("projects/123456", mockGet404)
+	present, err := isProjectPresent("projects/123456", expectName(mockGet404))
 	if err != nil || present {
 		t.Errorf("Expected isProjectPresent to return (false, nil) on 404, got (%v, %v)", present, err)
 	}
@@ -300,7 +327,7 @@ func TestIsProjectPresent(t *testing.T) {
 	mockGetActive := func(name string) (*cloudresourcemanager3.Project, error) {
 		return &cloudresourcemanager3.Project{ProjectId: "active-proj", State: "ACTIVE"}, nil
 	}
-	present, err = isProjectPresent("projects/123456", mockGetActive)
+	present, err = isProjectPresent("projects/123456", expectName(mockGetActive))
 	if err != nil || !present {
 		t.Errorf("Expected isProjectPresent to return (true, nil) for ACTIVE project, got (%v, %v)", present, err)
 	}
@@ -309,7 +336,7 @@ func TestIsProjectPresent(t *testing.T) {
 	mockGetDeleteRequested := func(name string) (*cloudresourcemanager3.Project, error) {
 		return &cloudresourcemanager3.Project{ProjectId: "deleting-proj", State: "DELETE_REQUESTED"}, nil
 	}
-	present, err = isProjectPresent("projects/123456", mockGetDeleteRequested)
+	present, err = isProjectPresent("projects/123456", expectName(mockGetDeleteRequested))
 	if err != nil || present {
 		t.Errorf("Expected isProjectPresent to return (false, nil) for DELETE_REQUESTED project, got (%v, %v)", present, err)
 	}
@@ -318,7 +345,7 @@ func TestIsProjectPresent(t *testing.T) {
 	mockGet403 := func(name string) (*cloudresourcemanager3.Project, error) {
 		return nil, &googleapi.Error{Code: 403, Message: "Permission Denied"}
 	}
-	present, err = isProjectPresent("projects/123456", mockGet403)
+	present, err = isProjectPresent("projects/123456", expectName(mockGet403))
 	if err == nil || !present {
 		t.Errorf("Expected isProjectPresent to return (true, err) on 403, got (%v, %v)", present, err)
 	}
@@ -327,7 +354,7 @@ func TestIsProjectPresent(t *testing.T) {
 	mockGetGenericErr := func(name string) (*cloudresourcemanager3.Project, error) {
 		return nil, errors.New("network timeout")
 	}
-	present, err = isProjectPresent("projects/123456", mockGetGenericErr)
+	present, err = isProjectPresent("projects/123456", expectName(mockGetGenericErr))
 	if err == nil || !present {
 		t.Errorf("Expected isProjectPresent to return (true, err) on generic error, got (%v, %v)", present, err)
 	}
@@ -357,9 +384,18 @@ func TestResourcesDoNotExist(t *testing.T) {
 		t.Errorf("Expected mixed resources with non-project to return false, got true")
 	}
 
-	// 4. Projects deleted (isPresent returns false, nil) -> returns true
-	if !resourcesDoNotExist([]string{"projects/1234567890", "projects/9876543210"}, mockIsPresentFalse) {
+	// 4. Projects deleted (isPresent returns false, nil) -> returns true, verifies all project resources were checked
+	var checkedResources []string
+	mockIsPresent := func(resource string) (bool, error) {
+		checkedResources = append(checkedResources, resource)
+		return false, nil
+	}
+	inputProjects := []string{"projects/1234567890", "projects/9876543210"}
+	if !resourcesDoNotExist(inputProjects, mockIsPresent) {
 		t.Errorf("Expected resourcesDoNotExist to return true when all projects are gone, got false")
+	}
+	if !reflect.DeepEqual(checkedResources, inputProjects) {
+		t.Errorf("Expected checked resources %v, got %v", inputProjects, checkedResources)
 	}
 
 	// 5. Project still active (isPresent returns true, nil) -> returns false
