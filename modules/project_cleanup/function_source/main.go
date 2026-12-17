@@ -37,6 +37,7 @@ import (
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
 	"github.com/cloudevents/sdk-go/v2/event"
 	"golang.org/x/oauth2/google"
+	"google.golang.org/api/accesscontextmanager/v1"
 	"google.golang.org/api/cloudresourcemanager/v1"
 	cloudresourcemanager2 "google.golang.org/api/cloudresourcemanager/v2"
 	cloudresourcemanager3 "google.golang.org/api/cloudresourcemanager/v3"
@@ -71,28 +72,38 @@ const (
 	BillingSinksPageSize          = "BILLING_SINKS_PAGE_SIZE"
 	DryRunMode                    = "DRY_RUN"
 	TargetExcludedFolders         = "TARGET_EXCLUDED_FOLDERS"
+	CleanUpEmptyPerimeters        = "CLEAN_UP_EMPTY_PERIMETERS"
+	CleanUpStaleAccessLevels      = "CLEAN_UP_STALE_ACCESS_LEVELS"
+	AccessPolicyName              = "ACCESS_POLICY_NAME"
+	PerimeterCleanupFlags         = "PERIMETER_CLEANUP_FLAGS"
+	CleanUpSharedVPC              = "CLEAN_UP_SHARED_VPC"
 )
 
 var (
-	logger                 = log.New(os.Stdout, "", 0)
-	excludedLabelsMap      = getLabelsMapFromEnv(TargetExcludedLabels)
-	includedLabelsMap      = getLabelsMapFromEnv(TargetIncludedLabels)
-	cleanUpTagKeys         = getBoolFromEnv(CleanUpTagKeys)
-	cleanUpSCCNotfi        = getBoolFromEnv(CleanUpSCCNotfi)
-	excludedTagKeysList    = getTagKeysListFromEnv(TargetExcludedTagKeys)
-	includedSCCNotfisList  = getRegexListFromEnv(TargetIncludedSCCNotfis)
-	resourceCreationCutoff = getOldTime(getIntFromEnv(MaxProjectAgeHours) * 60 * 60)
-	rootFolderId           = getCorrectFolderIdOrTerminateExecution()
-	organizationId         = getCorrectOrganizationIdOrTerminateExecution()
-	sccPageSize            = int32(getIntFromEnv(SCCNotificationsPageSize))
-	cleanUpCaiFeeds        = getBoolFromEnv(CleanUpCaiFeeds)
-	includedFeedsList      = getRegexListFromEnv(TargetIncludedFeeds)
-	billingAccount         = getBillingAccountOrTerminateExecution()
-	cleanUpBillingSinks    = getBoolFromEnv(CleanUpBillingSinks)
-	billingSinksPageSize   = getIntFromEnv(BillingSinksPageSize)
-	targetBillingSinks     = getRegexListFromEnv(TargetBillingSinks)
-	isDryRun               = getBoolFromEnv(DryRunMode)
-	excludedFoldersMap     = getListFromEnvAsMap(TargetExcludedFolders)
+	logger                   = log.New(os.Stdout, "", 0)
+	excludedLabelsMap        = getLabelsMapFromEnv(TargetExcludedLabels)
+	includedLabelsMap        = getLabelsMapFromEnv(TargetIncludedLabels)
+	cleanUpTagKeys           = getBoolFromEnv(CleanUpTagKeys)
+	cleanUpSCCNotfi          = getBoolFromEnv(CleanUpSCCNotfi)
+	excludedTagKeysList      = getTagKeysListFromEnv(TargetExcludedTagKeys)
+	includedSCCNotfisList    = getRegexListFromEnv(TargetIncludedSCCNotfis)
+	resourceCreationCutoff   = getOldTime(getIntFromEnv(MaxProjectAgeHours) * 60 * 60)
+	rootFolderId             = getCorrectFolderIdOrTerminateExecution()
+	organizationId           = getCorrectOrganizationIdOrTerminateExecution()
+	sccPageSize              = int32(getIntFromEnv(SCCNotificationsPageSize))
+	cleanUpCaiFeeds          = getBoolFromEnv(CleanUpCaiFeeds)
+	includedFeedsList        = getRegexListFromEnv(TargetIncludedFeeds)
+	billingAccount           = getBillingAccountOrTerminateExecution()
+	cleanUpBillingSinks      = getBoolFromEnv(CleanUpBillingSinks)
+	billingSinksPageSize     = getIntFromEnv(BillingSinksPageSize)
+	targetBillingSinks       = getRegexListFromEnv(TargetBillingSinks)
+	isDryRun                 = getBoolFromEnv(DryRunMode)
+	excludedFoldersMap       = getListFromEnvAsMap(TargetExcludedFolders)
+	cleanUpEmptyPerimeters   = getBoolFromEnv(CleanUpEmptyPerimeters)
+	cleanUpStaleAccessLevels = getBoolFromEnv(CleanUpStaleAccessLevels)
+	accessPolicyName         = getAccessPolicyNameOrTerminateExecution()
+	perimeterCleanupFlags    = getListFromEnv(PerimeterCleanupFlags)
+	cleanUpSharedVPC         = getBoolFromEnv(CleanUpSharedVPC)
 )
 
 func activeProjectFilter(project *cloudresourcemanager.Project) bool {
@@ -326,6 +337,161 @@ func getCorrectOrganizationIdOrTerminateExecution() string {
 	return targetOrganizationIdString
 }
 
+func getListFromEnv(envVariableName string) []string {
+	envVar := os.Getenv(envVariableName)
+	logger.Printf("Try to get [%s] list", envVariableName)
+	if envVar == "" {
+		logger.Printf("No values provided for %s.", envVariableName)
+		return nil
+	}
+	var stringList []string
+	err := json.Unmarshal([]byte(envVar), &stringList)
+	if err != nil {
+		logger.Fatalf("Failed to get list from [%s] env variable, error [%s]", envVariableName, err.Error())
+		return nil
+	}
+	logger.Printf("Got list [%v] from [%s] env variable", stringList, envVariableName)
+	return stringList
+}
+
+func getAccessPolicyNameOrTerminateExecution() string {
+	accessPolicyNameVal := os.Getenv(AccessPolicyName)
+	if accessPolicyNameVal == "" {
+		if cleanUpEmptyPerimeters || cleanUpStaleAccessLevels {
+			logger.Fatalf("If perimeter or access level clean up is enabled, access policy name should not be empty, specify correct value and try again.")
+		}
+		return ""
+	}
+	policyId := strings.TrimPrefix(strings.TrimSpace(accessPolicyNameVal), "accessPolicies/")
+	matched, err := regexp.MatchString(`^[0-9]+$`, policyId)
+	if err != nil || !matched {
+		logger.Fatalf("Invalid access policy name [%s], specify correct value and try again.", accessPolicyNameVal)
+	}
+	return "accessPolicies/" + policyId
+}
+
+func parseResourceCreationTime(description string, flags []string) (time.Time, bool) {
+	var matchedFlag string
+	for _, flag := range flags {
+		if strings.HasPrefix(description, flag+"_") {
+			matchedFlag = flag
+			break
+		}
+	}
+	if matchedFlag == "" {
+		return time.Time{}, false
+	}
+	timestampStr := strings.TrimPrefix(description, matchedFlag+"_")
+	parsedTime, err := time.Parse(time.RFC3339, timestampStr)
+	if err != nil {
+		logger.Printf("Failed to parse RFC3339 timestamp [%s] from description [%s], error [%s]", timestampStr, description, err.Error())
+		return time.Time{}, false
+	}
+	return parsedTime, true
+}
+
+func isAccessNotConfiguredError(err error) bool {
+	if gerr, ok := err.(*googleapi.Error); ok {
+		for _, item := range gerr.Errors {
+			if item.Reason == "accessNotConfigured" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isProjectPresent(resource string, getProject func(name string) (*cloudresourcemanager3.Project, error)) (bool, error) {
+	proj, err := getProject(resource)
+	if err != nil {
+		if gerr, ok := err.(*googleapi.Error); ok && gerr.Code == 404 {
+			return false, nil
+		}
+		return true, err
+	}
+	if proj.State == "ACTIVE" {
+		return true, nil
+	}
+	return false, nil
+}
+
+func resourcesDoNotExist(resources []string, isPresent func(resource string) (bool, error)) bool {
+	if len(resources) == 0 {
+		return true
+	}
+	for _, resource := range resources {
+		parts := strings.Split(resource, "/")
+		if len(parts) != 2 || parts[0] != "projects" {
+			// Non-project resource (e.g. VPC network) -> treat as existing to be safe
+			return false
+		}
+		present, err := isPresent(resource)
+		if err != nil {
+			logger.Printf("Failed to check project [%s], assuming it exists: %v", resource, err)
+			return false
+		}
+		if present {
+			return false
+		}
+	}
+	return true
+}
+
+func isLevelInPerimeterConfig(levelName string, config *accesscontextmanager.ServicePerimeterConfig) bool {
+	if config == nil {
+		return false
+	}
+	for _, l := range config.AccessLevels {
+		if l == levelName {
+			return true
+		}
+	}
+	for _, ingress := range config.IngressPolicies {
+		if ingress.IngressFrom != nil {
+			for _, source := range ingress.IngressFrom.Sources {
+				if source.AccessLevel == levelName {
+					return true
+				}
+			}
+		}
+	}
+	for _, egress := range config.EgressPolicies {
+		if egress.EgressFrom != nil {
+			for _, source := range egress.EgressFrom.Sources {
+				if source.AccessLevel == levelName {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isAccessLevelInUse(
+	levelName string,
+	perimeters []*accesscontextmanager.ServicePerimeter,
+	allLevels []*accesscontextmanager.AccessLevel,
+) bool {
+	for _, perimeter := range perimeters {
+		if isLevelInPerimeterConfig(levelName, perimeter.Status) || isLevelInPerimeterConfig(levelName, perimeter.Spec) {
+			return true
+		}
+	}
+	for _, otherLevel := range allLevels {
+		if otherLevel.Name == levelName || otherLevel.Basic == nil {
+			continue
+		}
+		for _, condition := range otherLevel.Basic.Conditions {
+			for _, reqLevel := range condition.RequiredAccessLevels {
+				if reqLevel == levelName {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func getServiceManagementServiceOrTerminateExecution(ctx context.Context, client *http.Client) *servicemanagement.APIService {
 	service, err := servicemanagement.NewService(ctx, option.WithHTTPClient(client))
 	if err != nil {
@@ -423,6 +589,51 @@ func getFirewallPoliciesServiceOrTerminateExecution(ctx context.Context, client 
 	return computeService.FirewallPolicies
 }
 
+func getAccessContextManagerServiceOrTerminateExecution(ctx context.Context, client *http.Client) *accesscontextmanager.Service {
+	logger.Println("Try to get Access Context Manager Service")
+	acmService, err := accesscontextmanager.NewService(ctx, option.WithHTTPClient(client))
+	if err != nil {
+		logger.Fatalf("Failed to get Access Context Manager Service with error [%s], terminate execution", err.Error())
+	}
+	logger.Println("Got Access Context Manager Service")
+	return acmService
+}
+
+func getProjectsV3ServiceOrTerminateExecution(ctx context.Context, client *http.Client) *cloudresourcemanager3.Service {
+	logger.Println("Try to get Cloud Resource Manager v3 Service")
+	crmV3Service, err := cloudresourcemanager3.NewService(ctx, option.WithHTTPClient(client))
+	if err != nil {
+		logger.Fatalf("Failed to get Cloud Resource Manager v3 Service with error [%s], terminate execution", err.Error())
+	}
+	logger.Println("Got Cloud Resource Manager v3 Service")
+	return crmV3Service
+}
+
+func getComputeServiceOrTerminateExecution(ctx context.Context, client *http.Client) *compute.Service {
+	logger.Println("Try to get Compute Service")
+	computeService, err := compute.NewService(ctx, option.WithHTTPClient(client))
+	if err != nil {
+		logger.Fatalf("Failed to get Compute Service with error [%s], terminate execution", err.Error())
+	}
+	logger.Println("Got Compute Service")
+	return computeService
+}
+
+func canReleaseXpnHost(serviceProjectIds []string, isProjectActive func(projectId string) (bool, error)) bool {
+	for _, serviceProjectId := range serviceProjectIds {
+		active, err := isProjectActive(serviceProjectId)
+		if err != nil {
+			logger.Printf("Failed to check status of service project [%s], assuming active for safety: %v", serviceProjectId, err)
+			return false
+		}
+		if active {
+			logger.Printf("Cannot release XPN host because service project [%s] is still active.", serviceProjectId)
+			return false
+		}
+	}
+	return true
+}
+
 func getListFromEnvAsMap(envVariableName string) map[string]bool {
 	envVar := os.Getenv(envVariableName)
 	listAsMap := make(map[string]bool)
@@ -505,6 +716,106 @@ func invoke(ctx context.Context) {
 	firewallPoliciesService := getFirewallPoliciesServiceOrTerminateExecution(ctx, client)
 	endpointService := getServiceManagementServiceOrTerminateExecution(ctx, client)
 	containerService := getContainerServiceOrTerminateExecution(ctx)
+
+	var computeService *compute.Service
+	if cleanUpSharedVPC {
+		computeService = getComputeServiceOrTerminateExecution(ctx, client)
+	}
+
+	isProjectActive := func(projectId string) (bool, error) {
+		proj, err := cloudResourceManagerService.Projects.Get(projectId).Context(ctx).Do()
+		if err != nil {
+			if gerr, ok := err.(*googleapi.Error); ok && gerr.Code == 404 {
+				return false, nil
+			}
+			return false, err
+		}
+		return proj.LifecycleState == LifecycleStateActiveRequested, nil
+	}
+
+	releaseSharedVPCHost := func(projectId string) bool {
+		if !cleanUpSharedVPC {
+			return true
+		}
+
+		projectObj, err := computeService.Projects.Get(projectId).Context(ctx).Do()
+		if err != nil {
+			if isAccessNotConfiguredError(err) {
+				logger.Printf("Compute API is not enabled for project [%s], skipping XPN check.", projectId)
+				return true
+			}
+			logger.Printf("Could not get Compute project [%s] for XPN check, deferring project cleanup: %v", projectId, err)
+			return false
+		}
+		if projectObj.XpnProjectStatus != "HOST" {
+			return true
+		}
+
+		logger.Printf("Checking for Shared VPC (XPN) resources in host project [%s]", projectId)
+
+		var xpnResources []*compute.XpnResourceId
+		req := computeService.Projects.GetXpnResources(projectId)
+		err = req.Pages(ctx, func(page *compute.ProjectsGetXpnResources) error {
+			for _, res := range page.Resources {
+				if res.Id != "" {
+					xpnResources = append(xpnResources, res)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			logger.Printf("Could not list XPN resources for host project [%s]: %v", projectId, err)
+			return false
+		}
+
+		if len(xpnResources) > 0 {
+			var serviceProjectIds []string
+			for _, res := range xpnResources {
+				serviceProjectIds = append(serviceProjectIds, res.Id)
+			}
+
+			if !canReleaseXpnHost(serviceProjectIds, isProjectActive) {
+				logger.Printf("Deferring XPN host cleanup for project [%s] because one or more service projects are still active.", projectId)
+				return false
+			}
+
+			for _, res := range xpnResources {
+				if isDryRun {
+					logger.Printf("[DRY RUN] Would disable XPN resource for service project [%s] (type: %s) in host project [%s]", res.Id, res.Type, projectId)
+					continue
+				}
+				logger.Printf("Disabling XPN resource [%s] (type: %s) for project [%s]", res.Id, res.Type, projectId)
+				op, err := computeService.Projects.DisableXpnResource(projectId, &compute.ProjectsDisableXpnResourceRequest{
+					XpnResource: res,
+				}).Context(ctx).Do()
+				if err != nil {
+					logger.Printf("Error disabling XPN resource for service project [%s]: %v", res.Id, err)
+				} else {
+					logger.Printf("Successfully initiated disabling of XPN resource for service project [%s]. Operation: %s", res.Id, op.Name)
+				}
+			}
+
+			if isDryRun {
+				logger.Printf("[DRY RUN] Would defer project [%s] cleanup while XPN resources are being disabled", projectId)
+			} else {
+				logger.Printf("Deferring project [%s] cleanup while XPN resources are being disabled", projectId)
+			}
+			return false
+		}
+
+		if isDryRun {
+			logger.Printf("[DRY RUN] Would disable XPN host for project [%s]", projectId)
+			return false
+		}
+		logger.Printf("Disabling project [%s] as an XPN host", projectId)
+		op, err := computeService.Projects.DisableXpnHost(projectId).Context(ctx).Do()
+		if err != nil {
+			logger.Printf("Could not disable XPN host for project [%s]: %v", projectId, err)
+			return false
+		}
+		logger.Printf("Successfully initiated disabling of XPN host for project [%s]. Operation: %s", projectId, op.Name)
+		return false
+	}
 
 	removeLien := func(name string) {
 		logger.Printf("Try to remove lien [%s]", name)
@@ -794,14 +1105,6 @@ func invoke(ctx context.Context) {
 
 	cleanupProjectById := func(projectId string) {
 		logger.Printf("Try to remove project [%s]", projectId)
-		if clusters := removeProjectClusters(projectId); clusters != 0 {
-			if isDryRun {
-				logger.Printf("[DRY RUN] Would defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
-			} else {
-				logger.Printf("Defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
-			}
-			return
-		}
 		err := removeProjectById(projectId)
 		if err != nil {
 			removeProjectEndpoints(projectId)
@@ -815,6 +1118,17 @@ func invoke(ctx context.Context) {
 	}
 
 	removeProjectWithLiens := func(projectId string) {
+		if clusters := removeProjectClusters(projectId); clusters != 0 {
+			if isDryRun {
+				logger.Printf("[DRY RUN] Would defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
+			} else {
+				logger.Printf("Defer removing project [%s], %d clusters marked for deletion", projectId, clusters)
+			}
+			return
+		}
+		if !releaseSharedVPCHost(projectId) {
+			return
+		}
 		logger.Printf("Try to get all liens for the project [%s]", projectId)
 		parent := fmt.Sprintf("projects/%s", projectId)
 		req := cloudResourceManagerService.Liens.List().Parent(parent)
@@ -906,6 +1220,133 @@ func invoke(ctx context.Context) {
 
 	if cleanUpBillingSinks {
 		removeBillingSinks(billingAccount)
+	}
+
+	var accessContextManagerService *accesscontextmanager.Service
+	if cleanUpEmptyPerimeters || cleanUpStaleAccessLevels {
+		accessContextManagerService = getAccessContextManagerServiceOrTerminateExecution(ctx, client)
+	}
+
+	var projectsV3Service *cloudresourcemanager3.Service
+	if cleanUpEmptyPerimeters {
+		projectsV3Service = getProjectsV3ServiceOrTerminateExecution(ctx, client)
+	}
+
+	checkProjectPresent := func(resource string) (bool, error) {
+		return isProjectPresent(resource, func(name string) (*cloudresourcemanager3.Project, error) {
+			return projectsV3Service.Projects.Get(name).Context(ctx).Do()
+		})
+	}
+
+	cleanEmptyPerimeters := func() {
+		logger.Printf("Starting cleanup of empty Service Perimeters in [%s]", accessPolicyName)
+		listPerimetersReq := accessContextManagerService.AccessPolicies.ServicePerimeters.List(accessPolicyName)
+		err := listPerimetersReq.Pages(ctx, func(page *accesscontextmanager.ListServicePerimetersResponse) error {
+			for _, perimeter := range page.ServicePerimeters {
+				if perimeter.PerimeterType == "PERIMETER_TYPE_BRIDGE" {
+					logger.Printf("Perimeter [%s] is a Bridge perimeter, skipping.", perimeter.Name)
+					continue
+				}
+
+				createdAt, ok := parseResourceCreationTime(perimeter.Description, perimeterCleanupFlags)
+				if !ok {
+					logger.Printf("Perimeter [%s] does not match any cleanup flag with valid timestamp, skipping.", perimeter.Name)
+					continue
+				}
+
+				if !createdAt.Before(resourceCreationCutoff) {
+					logger.Printf("Perimeter [%s] created at [%s] is not older than cutoff [%s], skipping.", perimeter.Name, createdAt, resourceCreationCutoff)
+					continue
+				}
+
+				status := perimeter.Status
+				spec := perimeter.Spec
+
+				statusGone := status == nil || resourcesDoNotExist(status.Resources, checkProjectPresent)
+				specGone := spec == nil || resourcesDoNotExist(spec.Resources, checkProjectPresent)
+
+				if statusGone && specGone {
+					logger.Printf("Perimeter [%s] is targeted, old enough, and empty.", perimeter.Name)
+					if isDryRun {
+						logger.Printf("[DRY RUN] Would delete Service Perimeter [%s]", perimeter.Name)
+					} else {
+						op, err := accessContextManagerService.AccessPolicies.ServicePerimeters.Delete(perimeter.Name).Context(ctx).Do()
+						if err != nil {
+							logger.Printf("Error deleting Service Perimeter [%s]: %v", perimeter.Name, err)
+						} else {
+							logger.Printf("Successfully initiated deletion of Service Perimeter [%s]. Operation: %s", perimeter.Name, op.Name)
+						}
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			logger.Printf("Failed to list Service Perimeters for [%s], error [%s]", accessPolicyName, err.Error())
+		}
+	}
+
+	cleanStaleAccessLevels := func() {
+		logger.Printf("Starting cleanup of stale Access Levels in [%s]", accessPolicyName)
+		var allPerimeters []*accesscontextmanager.ServicePerimeter
+
+		listPerimetersReq := accessContextManagerService.AccessPolicies.ServicePerimeters.List(accessPolicyName)
+		err := listPerimetersReq.Pages(ctx, func(page *accesscontextmanager.ListServicePerimetersResponse) error {
+			allPerimeters = append(allPerimeters, page.ServicePerimeters...)
+			return nil
+		})
+		if err != nil {
+			logger.Printf("Failed to list Service Perimeters for stale access level check: %v", err)
+			return
+		}
+
+		var allAccessLevels []*accesscontextmanager.AccessLevel
+		listAccessLevelsReq := accessContextManagerService.AccessPolicies.AccessLevels.List(accessPolicyName)
+		err = listAccessLevelsReq.Pages(ctx, func(page *accesscontextmanager.ListAccessLevelsResponse) error {
+			allAccessLevels = append(allAccessLevels, page.AccessLevels...)
+			return nil
+		})
+		if err != nil {
+			logger.Printf("Failed to list Access Levels for [%s], error [%s]", accessPolicyName, err.Error())
+			return
+		}
+
+		for _, level := range allAccessLevels {
+			createdAt, ok := parseResourceCreationTime(level.Description, perimeterCleanupFlags)
+			if !ok {
+				logger.Printf("Access Level [%s] does not match any cleanup flag with valid timestamp, skipping.", level.Name)
+				continue
+			}
+
+			if !createdAt.Before(resourceCreationCutoff) {
+				logger.Printf("Access Level [%s] created at [%s] is not older than cutoff [%s], skipping.", level.Name, createdAt, resourceCreationCutoff)
+				continue
+			}
+
+			if !isAccessLevelInUse(level.Name, allPerimeters, allAccessLevels) {
+				logger.Printf("Access Level [%s] is targeted, old enough, and not in use by any Service Perimeter or Access Level.", level.Name)
+				if isDryRun {
+					logger.Printf("[DRY RUN] Would delete Access Level [%s]", level.Name)
+				} else {
+					op, err := accessContextManagerService.AccessPolicies.AccessLevels.Delete(level.Name).Context(ctx).Do()
+					if err != nil {
+						logger.Printf("Error deleting Access Level [%s]: %v", level.Name, err)
+					} else {
+						logger.Printf("Successfully initiated deletion of Access Level [%s]. Operation: %s", level.Name, op.Name)
+					}
+				}
+			}
+		}
+	}
+
+	if cleanUpEmptyPerimeters {
+		cleanEmptyPerimeters()
+	}
+
+	// Perimeter deletions are asynchronous: a perimeter deleted above may still be listed here,
+	// so access levels it references are re-evaluated on the next run.
+	if cleanUpStaleAccessLevels {
+		cleanStaleAccessLevels()
 	}
 }
 

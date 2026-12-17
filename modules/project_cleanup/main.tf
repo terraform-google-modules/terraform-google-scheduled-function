@@ -25,19 +25,23 @@ resource "google_service_account" "project_cleaner_function" {
 }
 
 resource "google_organization_iam_member" "main" {
-  for_each = toset([
-    "roles/resourcemanager.projectDeleter",
-    "roles/resourcemanager.folderEditor",
-    "roles/resourcemanager.lienModifier",
-    "roles/serviceusage.serviceUsageAdmin",
-    "roles/compute.orgSecurityResourceAdmin",
-    "roles/compute.orgSecurityPolicyAdmin",
-    "roles/resourcemanager.tagAdmin",
-    "roles/viewer",
-    "roles/cloudasset.owner",
-    "roles/securitycenter.notificationConfigEditor",
-    "roles/logging.configWriter",
-  ])
+  for_each = toset(concat(
+    [
+      "roles/resourcemanager.projectDeleter",
+      "roles/resourcemanager.folderEditor",
+      "roles/resourcemanager.lienModifier",
+      "roles/serviceusage.serviceUsageAdmin",
+      "roles/compute.orgSecurityResourceAdmin",
+      "roles/compute.orgSecurityPolicyAdmin",
+      "roles/resourcemanager.tagAdmin",
+      "roles/viewer",
+      "roles/cloudasset.owner",
+      "roles/securitycenter.notificationConfigEditor",
+      "roles/logging.configWriter",
+    ],
+    var.clean_up_empty_perimeters || var.clean_up_stale_access_levels ? ["roles/accesscontextmanager.policyEditor"] : [],
+    var.clean_up_shared_vpc ? ["roles/compute.xpnAdmin"] : [],
+  ))
 
   member = "serviceAccount:${google_service_account.project_cleaner_function.email}"
   org_id = var.organization_id
@@ -80,5 +84,10 @@ module "scheduled_project_cleaner" {
     BILLING_SINKS_PAGE_SIZE           = var.list_billing_sinks_page_size
     DRY_RUN                           = var.dry_run
     TARGET_EXCLUDED_FOLDERS           = jsonencode(var.target_excluded_folders)
+    CLEAN_UP_EMPTY_PERIMETERS         = var.clean_up_empty_perimeters
+    CLEAN_UP_STALE_ACCESS_LEVELS      = var.clean_up_stale_access_levels
+    ACCESS_POLICY_NAME                = var.access_policy_name
+    PERIMETER_CLEANUP_FLAGS           = jsonencode(var.perimeter_cleanup_flags)
+    CLEAN_UP_SHARED_VPC               = var.clean_up_shared_vpc
   }
 }

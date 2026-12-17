@@ -73,7 +73,7 @@ variable "target_tag_value" {
 
 variable "max_project_age_in_hours" {
   type        = number
-  description = "The maximum number of hours that a GCP project, selected by `target_tag_name` and `target_tag_value`, can exist"
+  description = "The maximum number of hours that a GCP project, perimeter, or access level can exist before being considered for cleanup."
   default     = 6
 }
 
@@ -166,4 +166,46 @@ variable "target_excluded_folders" {
     ])
     error_message = "All target_excluded_folders entries must be numeric folder IDs, optionally prefixed with 'folders/'."
   }
+}
+
+variable "clean_up_empty_perimeters" {
+  type        = bool
+  default     = false
+  description = "If true, the function will clean up empty or obsolete VPC-SC Service Perimeters."
+}
+
+variable "clean_up_stale_access_levels" {
+  type        = bool
+  default     = false
+  description = "If true, the function will clean up stale Access Levels that are unused by any Service Perimeter or other Access Level."
+}
+
+variable "access_policy_name" {
+  type        = string
+  default     = ""
+  description = "The name or numeric ID of the Access Policy to clean resources from (e.g. 'accessPolicies/123456789' or '123456789'). Required if clean_up_empty_perimeters or clean_up_stale_access_levels is true."
+
+  validation {
+    condition     = var.access_policy_name == "" || can(regex("^(accessPolicies/)?[0-9]+$", trimspace(var.access_policy_name)))
+    error_message = "access_policy_name must be empty or a numeric ID, optionally prefixed with 'accessPolicies/'."
+  }
+}
+
+variable "perimeter_cleanup_flags" {
+  type        = list(string)
+  default     = []
+  description = "A list of string flags used to identify test perimeters and access levels for cleanup. The function requires the description field to exactly match the format '<flag>_<RFC3339_timestamp>'."
+
+  validation {
+    condition = alltrue([
+      for flag in var.perimeter_cleanup_flags : length(regexall("_", flag)) == 0 && trimspace(flag) != ""
+    ])
+    error_message = "Flags in perimeter_cleanup_flags must not be empty and must not contain the '_' (underscore) character."
+  }
+}
+
+variable "clean_up_shared_vpc" {
+  type        = bool
+  default     = false
+  description = "If true, the function will disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active."
 }
