@@ -214,13 +214,14 @@ func TestGetAccessPolicyNameOrTerminateExecution_EmptyWhenDisabled(t *testing.T)
 
 func TestGetAccessPolicyNameOrTerminateExecution_EmptyWhenEnabled(t *testing.T) {
 	if os.Getenv("BE_CRASHER") == "1" {
+		cleanUpEmptyPerimeters = true
 		_ = os.Setenv("ACCESS_POLICY_NAME", "")
 		getAccessPolicyNameOrTerminateExecution()
 		return
 	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestGetAccessPolicyNameOrTerminateExecution_EmptyWhenEnabled")
-	cmd.Env = append(os.Environ(), "BE_CRASHER=1", "CLEAN_UP_EMPTY_PERIMETERS=true", "ACCESS_POLICY_NAME=")
+	cmd.Env = append(os.Environ(), "BE_CRASHER=1")
 	out, err := cmd.CombinedOutput()
 	if e, ok := err.(*exec.ExitError); ok && !e.Success() {
 		expectedErr := "If perimeter or access level clean up is enabled, access policy name should not be empty"
