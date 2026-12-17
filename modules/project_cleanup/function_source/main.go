@@ -753,12 +753,12 @@ func invoke(ctx context.Context) {
 
 		logger.Printf("Checking for Shared VPC (XPN) resources in host project [%s]", projectId)
 
-		var serviceProjectIds []string
+		var xpnResources []*compute.XpnResourceId
 		req := computeService.Projects.GetXpnResources(projectId)
 		err = req.Pages(ctx, func(page *compute.ProjectsGetXpnResources) error {
 			for _, res := range page.Resources {
 				if res.Id != "" {
-					serviceProjectIds = append(serviceProjectIds, res.Id)
+					xpnResources = append(xpnResources, res)
 				}
 			}
 			return nil
@@ -768,42 +768,53 @@ func invoke(ctx context.Context) {
 			return false
 		}
 
-		if !canReleaseXpnHost(serviceProjectIds, isProjectActive) {
-			logger.Printf("Deferring XPN host cleanup for project [%s] because one or more service projects are still active.", projectId)
-			return false
-		}
+		if len(xpnResources) > 0 {
+			var serviceProjectIds []string
+			for _, res := range xpnResources {
+				serviceProjectIds = append(serviceProjectIds, res.Id)
+			}
 
-		for _, serviceId := range serviceProjectIds {
+			if !canReleaseXpnHost(serviceProjectIds, isProjectActive) {
+				logger.Printf("Deferring XPN host cleanup for project [%s] because one or more service projects are still active.", projectId)
+				return false
+			}
+
+			for _, res := range xpnResources {
+				if isDryRun {
+					logger.Printf("[DRY RUN] Would disable XPN resource for service project [%s] (type: %s) in host project [%s]", res.Id, res.Type, projectId)
+					continue
+				}
+				logger.Printf("Disabling XPN resource [%s] (type: %s) for project [%s]", res.Id, res.Type, projectId)
+				op, err := computeService.Projects.DisableXpnResource(projectId, &compute.ProjectsDisableXpnResourceRequest{
+					XpnResource: res,
+				}).Context(ctx).Do()
+				if err != nil {
+					logger.Printf("Error disabling XPN resource for service project [%s]: %v", res.Id, err)
+				} else {
+					logger.Printf("Successfully initiated disabling of XPN resource for service project [%s]. Operation: %s", res.Id, op.Name)
+				}
+			}
+
 			if isDryRun {
-				logger.Printf("[DRY RUN] Would disable XPN resource for service project [%s] in host project [%s]", serviceId, projectId)
-				continue
-			}
-			logger.Printf("Disabling XPN resource [%s] for project [%s]", serviceId, projectId)
-			op, err := computeService.Projects.DisableXpnResource(projectId, &compute.ProjectsDisableXpnResourceRequest{
-				XpnResource: &compute.XpnResourceId{
-					Id:   serviceId,
-					Type: "PROJECT",
-				},
-			}).Context(ctx).Do()
-			if err != nil {
-				logger.Printf("Error disabling XPN resource for service project [%s]: %v", serviceId, err)
+				logger.Printf("[DRY RUN] Would defer project [%s] cleanup while XPN resources are being disabled", projectId)
 			} else {
-				logger.Printf("Successfully initiated disabling of XPN resource for service project [%s]. Operation: %s", serviceId, op.Name)
+				logger.Printf("Deferring project [%s] cleanup while XPN resources are being disabled", projectId)
 			}
+			return false
 		}
 
 		if isDryRun {
 			logger.Printf("[DRY RUN] Would disable XPN host for project [%s]", projectId)
-			return true
+			return false
 		}
 		logger.Printf("Disabling project [%s] as an XPN host", projectId)
 		op, err := computeService.Projects.DisableXpnHost(projectId).Context(ctx).Do()
 		if err != nil {
 			logger.Printf("Could not disable XPN host for project [%s]: %v", projectId, err)
-		} else {
-			logger.Printf("Successfully initiated disabling of XPN host for project [%s]. Operation: %s", projectId, op.Name)
+			return false
 		}
-		return true
+		logger.Printf("Successfully initiated disabling of XPN host for project [%s]. Operation: %s", projectId, op.Name)
+		return false
 	}
 
 	removeLien := func(name string) {
@@ -1102,9 +1113,6 @@ func invoke(ctx context.Context) {
 			}
 			return
 		}
-		if !releaseSharedVPCHost(projectId) {
-			return
-		}
 		err := removeProjectById(projectId)
 		if err != nil {
 			removeProjectEndpoints(projectId)
@@ -1118,6 +1126,9 @@ func invoke(ctx context.Context) {
 	}
 
 	removeProjectWithLiens := func(projectId string) {
+		if !releaseSharedVPCHost(projectId) {
+			return
+		}
 		logger.Printf("Try to get all liens for the project [%s]", projectId)
 		parent := fmt.Sprintf("projects/%s", projectId)
 		req := cloudResourceManagerService.Liens.List().Parent(parent)
