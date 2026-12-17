@@ -1223,9 +1223,12 @@ func invoke(ctx context.Context) {
 	}
 
 	var accessContextManagerService *accesscontextmanager.Service
-	var projectsV3Service *cloudresourcemanager3.Service
 	if cleanUpEmptyPerimeters || cleanUpStaleAccessLevels {
 		accessContextManagerService = getAccessContextManagerServiceOrTerminateExecution(ctx, client)
+	}
+
+	var projectsV3Service *cloudresourcemanager3.Service
+	if cleanUpEmptyPerimeters {
 		projectsV3Service = getProjectsV3ServiceOrTerminateExecution(ctx, client)
 	}
 
@@ -1241,6 +1244,7 @@ func invoke(ctx context.Context) {
 		err := listPerimetersReq.Pages(ctx, func(page *accesscontextmanager.ListServicePerimetersResponse) error {
 			for _, perimeter := range page.ServicePerimeters {
 				if perimeter.PerimeterType == "PERIMETER_TYPE_BRIDGE" {
+					logger.Printf("Perimeter [%s] is a Bridge perimeter, skipping.", perimeter.Name)
 					continue
 				}
 
@@ -1266,11 +1270,11 @@ func invoke(ctx context.Context) {
 					if isDryRun {
 						logger.Printf("[DRY RUN] Would delete Service Perimeter [%s]", perimeter.Name)
 					} else {
-						_, err := accessContextManagerService.AccessPolicies.ServicePerimeters.Delete(perimeter.Name).Context(ctx).Do()
+						op, err := accessContextManagerService.AccessPolicies.ServicePerimeters.Delete(perimeter.Name).Context(ctx).Do()
 						if err != nil {
 							logger.Printf("Error deleting Service Perimeter [%s]: %v", perimeter.Name, err)
 						} else {
-							logger.Printf("Successfully deleted Service Perimeter [%s]", perimeter.Name)
+							logger.Printf("Successfully initiated deletion of Service Perimeter [%s]. Operation: %s", perimeter.Name, op.Name)
 						}
 					}
 				}
@@ -1324,11 +1328,11 @@ func invoke(ctx context.Context) {
 				if isDryRun {
 					logger.Printf("[DRY RUN] Would delete Access Level [%s]", level.Name)
 				} else {
-					_, err := accessContextManagerService.AccessPolicies.AccessLevels.Delete(level.Name).Context(ctx).Do()
+					op, err := accessContextManagerService.AccessPolicies.AccessLevels.Delete(level.Name).Context(ctx).Do()
 					if err != nil {
 						logger.Printf("Error deleting Access Level [%s]: %v", level.Name, err)
 					} else {
-						logger.Printf("Successfully deleted Access Level [%s]", level.Name)
+						logger.Printf("Successfully initiated deletion of Access Level [%s]. Operation: %s", level.Name, op.Name)
 					}
 				}
 			}
@@ -1339,6 +1343,8 @@ func invoke(ctx context.Context) {
 		cleanEmptyPerimeters()
 	}
 
+	// Perimeter deletions are asynchronous: a perimeter deleted above may still be listed here,
+	// so access levels it references are re-evaluated on the next run.
 	if cleanUpStaleAccessLevels {
 		cleanStaleAccessLevels()
 	}
