@@ -194,13 +194,13 @@ variable "access_policy_name" {
 variable "perimeter_cleanup_flags" {
   type        = list(string)
   default     = []
-  description = "A list of string flags used to identify test perimeters and access levels for cleanup. The function will look for these flags in the description field (format '<flag>_<RFC3339_timestamp>')."
+  description = "A list of string flags used to identify test perimeters and access levels for cleanup. The function requires the description field to exactly match the format '<flag>_<RFC3339_timestamp>'."
 
   validation {
     condition = alltrue([
-      for flag in var.perimeter_cleanup_flags : length(regexall("_", flag)) == 0
+      for flag in var.perimeter_cleanup_flags : length(regexall("_", flag)) == 0 && trimspace(flag) != ""
     ])
-    error_message = "Flags in perimeter_cleanup_flags must not contain the '_' (underscore) character."
+    error_message = "Flags in perimeter_cleanup_flags must not be empty and must not contain the '_' (underscore) character."
   }
 }
 

@@ -25,21 +25,23 @@ resource "google_service_account" "project_cleaner_function" {
 }
 
 resource "google_organization_iam_member" "main" {
-  for_each = toset([
-    "roles/resourcemanager.projectDeleter",
-    "roles/resourcemanager.folderEditor",
-    "roles/resourcemanager.lienModifier",
-    "roles/serviceusage.serviceUsageAdmin",
-    "roles/compute.orgSecurityResourceAdmin",
-    "roles/compute.orgSecurityPolicyAdmin",
-    "roles/resourcemanager.tagAdmin",
-    "roles/viewer",
-    "roles/cloudasset.owner",
-    "roles/securitycenter.notificationConfigEditor",
-    "roles/logging.configWriter",
-    "roles/accesscontextmanager.policyEditor",
-    "roles/compute.xpnAdmin",
-  ])
+  for_each = toset(concat(
+    [
+      "roles/resourcemanager.projectDeleter",
+      "roles/resourcemanager.folderEditor",
+      "roles/resourcemanager.lienModifier",
+      "roles/serviceusage.serviceUsageAdmin",
+      "roles/compute.orgSecurityResourceAdmin",
+      "roles/compute.orgSecurityPolicyAdmin",
+      "roles/resourcemanager.tagAdmin",
+      "roles/viewer",
+      "roles/cloudasset.owner",
+      "roles/securitycenter.notificationConfigEditor",
+      "roles/logging.configWriter",
+    ],
+    var.clean_up_empty_perimeters || var.clean_up_stale_access_levels ? ["roles/accesscontextmanager.policyEditor"] : [],
+    var.clean_up_shared_vpc ? ["roles/compute.xpnAdmin"] : [],
+  ))
 
   member = "serviceAccount:${google_service_account.project_cleaner_function.email}"
   org_id = var.organization_id

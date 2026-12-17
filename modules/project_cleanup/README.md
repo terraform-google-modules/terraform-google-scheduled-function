@@ -47,7 +47,7 @@ A service account with the necessary permissions listed in the [root module READ
 | list\_scc\_notifications\_page\_size | The maximum number of notification configs to return in the call to `ListNotificationConfigs` service. The minimun value is 1 and the maximum value is 1000. | `number` | `500` | no |
 | max\_project\_age\_in\_hours | The maximum number of hours that a GCP project, perimeter, or access level can exist before being considered for cleanup. | `number` | `6` | no |
 | organization\_id | The organization ID whose projects to clean up | `string` | n/a | yes |
-| perimeter\_cleanup\_flags | A list of string flags used to identify test perimeters and access levels for cleanup. The function will look for these flags in the description field (format '<flag>\_<RFC3339\_timestamp>'). | `list(string)` | `[]` | no |
+| perimeter\_cleanup\_flags | A list of string flags used to identify test perimeters and access levels for cleanup. The function requires the description field to exactly match the format '<flag>\_<RFC3339\_timestamp>'. | `list(string)` | `[]` | no |
 | project\_id | The project ID to host the scheduled function in | `string` | n/a | yes |
 | region | The region the project is in | `string` | n/a | yes |
 | target\_billing\_sinks | List of Billing Account Log Sinks names regex that will be deleted. Regex example: `.*/sinks/sk-c-logging-.*-billing-.*` | `list(string)` | `[]` | no |

@@ -7,8 +7,8 @@ This is a simple utility that scans a GCP organization for projects matching cer
 - **Key-Value Pair Exclude:** Projects whose labels contain the provided key-value pair won't be marked for deletion.
 - **Folder ID:** Only projects under this Folder ID will be recursively marked for deletion.
 - **Folder ID Exclude:** Folders in this list (and their sub-folders/projects) won't be traversed or marked for deletion.
-- **Service Perimeters:** Empty or obsolete VPC-SC Service Perimeters whose member projects no longer exist will be marked for deletion if their description contains a flag from `PERIMETER_CLEANUP_FLAGS` with a timestamp older than `MAX_PROJECT_AGE_HOURS`. Perimeters with non-project resources are preserved.
-- **Access Levels:** Stale VPC-SC Access Levels unused by any Service Perimeter or other Access Level will be marked for deletion if their description contains a flag from `PERIMETER_CLEANUP_FLAGS` with a timestamp older than `MAX_PROJECT_AGE_HOURS`.
+- **Service Perimeters:** Empty or obsolete VPC-SC Service Perimeters whose member projects no longer exist will be marked for deletion if their description is exactly `<flag>_<RFC3339_timestamp>` (where `<flag>` is in `PERIMETER_CLEANUP_FLAGS`) with a timestamp older than `MAX_PROJECT_AGE_HOURS`. Perimeters with non-project resources are preserved.
+- **Access Levels:** Stale VPC-SC Access Levels unused by any Service Perimeter or other Access Level will be marked for deletion if their description is exactly `<flag>_<RFC3339_timestamp>` (where `<flag>` is in `PERIMETER_CLEANUP_FLAGS`) with a timestamp older than `MAX_PROJECT_AGE_HOURS`.
 - **Shared VPC (XPN):** If enabled, Shared VPC host and service project associations will be disabled before host project deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active.
 
 All applicable criteria must be met for a project to be deleted.
