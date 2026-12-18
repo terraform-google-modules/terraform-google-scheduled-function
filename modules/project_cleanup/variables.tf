@@ -209,3 +209,22 @@ variable "clean_up_shared_vpc" {
   default     = false
   description = "If true, the function will disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active."
 }
+
+variable "clean_up_scoped_access_policies" {
+  type        = bool
+  default     = false
+  description = "If true, the function will clean up Scoped Access Policies matching target_included_scoped_policies whose scopes (folders or projects) are in DELETE_REQUESTED state."
+}
+
+variable "target_included_scoped_policies" {
+  type        = list(string)
+  description = "List of Scoped Access Policy titles regex that will be deleted. Regex example: `^ci-.*`"
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for r in var.target_included_scoped_policies : trimspace(r) != "" && can(regexall(r, ""))
+    ])
+    error_message = "All entries in target_included_scoped_policies must be valid, non-empty regular expressions."
+  }
+}

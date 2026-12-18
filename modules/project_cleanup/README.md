@@ -38,6 +38,7 @@ A service account with the necessary permissions listed in the [root module READ
 | clean\_up\_org\_level\_cai\_feeds | Clean up organization level Cloud Asset Inventory Feeds. | `bool` | `false` | no |
 | clean\_up\_org\_level\_scc\_notifications | Clean up organization level Security Command Center notifications. | `bool` | `false` | no |
 | clean\_up\_org\_level\_tag\_keys | Clean up organization level Tag Keys. | `bool` | `false` | no |
+| clean\_up\_scoped\_access\_policies | If true, the function will clean up Scoped Access Policies matching target\_included\_scoped\_policies whose scopes (folders or projects) are in DELETE\_REQUESTED state. | `bool` | `false` | no |
 | clean\_up\_shared\_vpc | If true, the function will disable Shared VPC host and resource associations for projects before deletion once all associated service projects are deleted. Host deletion is deferred as long as any associated service project remains active. | `bool` | `false` | no |
 | clean\_up\_stale\_access\_levels | If true, the function will clean up stale Access Levels that are unused by any Service Perimeter or other Access Level. | `bool` | `false` | no |
 | dry\_run | If true, the cleanup function will only log what it would delete without performing deletions. | `bool` | `false` | no |
@@ -58,6 +59,7 @@ A service account with the necessary permissions listed in the [root module READ
 | target\_included\_feeds | List of organization level Cloud Asset Inventory feeds that should be deleted. Regex example: `.*/feeds/fd-cai-monitoring-.*` | `list(string)` | `[]` | no |
 | target\_included\_labels | Map of project lablels that will be deleted. | `map(string)` | `{}` | no |
 | target\_included\_scc\_notifications | List of organization Security Command Center notifications names regex that will be deleted. Regex example: `.*/notificationConfigs/scc-notify-.*` | `list(string)` | `[]` | no |
+| target\_included\_scoped\_policies | List of Scoped Access Policy titles regex that will be deleted. Regex example: `^ci-.*` | `list(string)` | `[]` | no |
 | target\_tag\_name | The name of a tag to filter GCP projects on for consideration by the cleanup utility (legacy, use `target_included_labels` map instead). | `string` | `""` | no |
 | target\_tag\_value | The value of a tag to filter GCP projects on for consideration by the cleanup utility (legacy, use `target_included_labels` map instead). | `string` | `""` | no |
 | topic\_name | Name of pubsub topic connecting the scheduled projects cleanup function | `string` | `"pubsub_scheduled_project_cleaner"` | no |

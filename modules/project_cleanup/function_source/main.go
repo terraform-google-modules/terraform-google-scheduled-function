@@ -77,33 +77,37 @@ const (
 	AccessPolicyName              = "ACCESS_POLICY_NAME"
 	PerimeterCleanupFlags         = "PERIMETER_CLEANUP_FLAGS"
 	CleanUpSharedVPC              = "CLEAN_UP_SHARED_VPC"
+	CleanUpScopedAccessPolicies   = "CLEAN_UP_SCOPED_ACCESS_POLICIES"
+	TargetIncludedScopedPolicies  = "TARGET_INCLUDED_SCOPED_POLICIES"
 )
 
 var (
-	logger                   = log.New(os.Stdout, "", 0)
-	excludedLabelsMap        = getLabelsMapFromEnv(TargetExcludedLabels)
-	includedLabelsMap        = getLabelsMapFromEnv(TargetIncludedLabels)
-	cleanUpTagKeys           = getBoolFromEnv(CleanUpTagKeys)
-	cleanUpSCCNotfi          = getBoolFromEnv(CleanUpSCCNotfi)
-	excludedTagKeysList      = getTagKeysListFromEnv(TargetExcludedTagKeys)
-	includedSCCNotfisList    = getRegexListFromEnv(TargetIncludedSCCNotfis)
-	resourceCreationCutoff   = getOldTime(getIntFromEnv(MaxProjectAgeHours) * 60 * 60)
-	rootFolderId             = getCorrectFolderIdOrTerminateExecution()
-	organizationId           = getCorrectOrganizationIdOrTerminateExecution()
-	sccPageSize              = int32(getIntFromEnv(SCCNotificationsPageSize))
-	cleanUpCaiFeeds          = getBoolFromEnv(CleanUpCaiFeeds)
-	includedFeedsList        = getRegexListFromEnv(TargetIncludedFeeds)
-	billingAccount           = getBillingAccountOrTerminateExecution()
-	cleanUpBillingSinks      = getBoolFromEnv(CleanUpBillingSinks)
-	billingSinksPageSize     = getIntFromEnv(BillingSinksPageSize)
-	targetBillingSinks       = getRegexListFromEnv(TargetBillingSinks)
-	isDryRun                 = getBoolFromEnv(DryRunMode)
-	excludedFoldersMap       = getListFromEnvAsMap(TargetExcludedFolders)
-	cleanUpEmptyPerimeters   = getBoolFromEnv(CleanUpEmptyPerimeters)
-	cleanUpStaleAccessLevels = getBoolFromEnv(CleanUpStaleAccessLevels)
-	accessPolicyName         = getAccessPolicyNameOrTerminateExecution()
-	perimeterCleanupFlags    = getListFromEnv(PerimeterCleanupFlags)
-	cleanUpSharedVPC         = getBoolFromEnv(CleanUpSharedVPC)
+	logger                      = log.New(os.Stdout, "", 0)
+	excludedLabelsMap           = getLabelsMapFromEnv(TargetExcludedLabels)
+	includedLabelsMap           = getLabelsMapFromEnv(TargetIncludedLabels)
+	cleanUpTagKeys              = getBoolFromEnv(CleanUpTagKeys)
+	cleanUpSCCNotfi             = getBoolFromEnv(CleanUpSCCNotfi)
+	excludedTagKeysList         = getTagKeysListFromEnv(TargetExcludedTagKeys)
+	includedSCCNotfisList       = getRegexListFromEnv(TargetIncludedSCCNotfis)
+	resourceCreationCutoff      = getOldTime(getIntFromEnv(MaxProjectAgeHours) * 60 * 60)
+	rootFolderId                = getCorrectFolderIdOrTerminateExecution()
+	organizationId              = getCorrectOrganizationIdOrTerminateExecution()
+	sccPageSize                 = int32(getIntFromEnv(SCCNotificationsPageSize))
+	cleanUpCaiFeeds             = getBoolFromEnv(CleanUpCaiFeeds)
+	includedFeedsList           = getRegexListFromEnv(TargetIncludedFeeds)
+	billingAccount              = getBillingAccountOrTerminateExecution()
+	cleanUpBillingSinks         = getBoolFromEnv(CleanUpBillingSinks)
+	billingSinksPageSize        = getIntFromEnv(BillingSinksPageSize)
+	targetBillingSinks          = getRegexListFromEnv(TargetBillingSinks)
+	isDryRun                    = getBoolFromEnv(DryRunMode)
+	excludedFoldersMap          = getListFromEnvAsMap(TargetExcludedFolders)
+	cleanUpEmptyPerimeters      = getBoolFromEnv(CleanUpEmptyPerimeters)
+	cleanUpStaleAccessLevels    = getBoolFromEnv(CleanUpStaleAccessLevels)
+	accessPolicyName            = getAccessPolicyNameOrTerminateExecution()
+	perimeterCleanupFlags       = getListFromEnv(PerimeterCleanupFlags)
+	cleanUpSharedVPC            = getBoolFromEnv(CleanUpSharedVPC)
+	cleanUpScopedAccessPolicies = getBoolFromEnv(CleanUpScopedAccessPolicies)
+	includedScopedPoliciesList  = getRegexListFromEnv(TargetIncludedScopedPolicies)
 )
 
 func activeProjectFilter(project *cloudresourcemanager.Project) bool {
@@ -490,6 +494,65 @@ func isAccessLevelInUse(
 		}
 	}
 	return false
+}
+
+func canDeleteScopedPolicy(scopes []string, isResourceGone func(scope string) bool) bool {
+	if len(scopes) == 0 {
+		return false
+	}
+	for _, scope := range scopes {
+		if !isResourceGone(scope) {
+			return false
+		}
+	}
+	return true
+}
+
+func isScopeResourceGone(
+	scope string,
+	getFolderState func(folderId string) (string, error),
+	isProjectDeleteRequested func(projectNumber string) bool,
+) bool {
+	if strings.HasPrefix(scope, "folders/") {
+		state, err := getFolderState(scope)
+		if err != nil {
+			logger.Printf("Error checking folder scope [%s]: %v", scope, err)
+			return false
+		}
+		return state == "DELETE_REQUESTED"
+	}
+	if strings.HasPrefix(scope, "projects/") {
+		projectNumber := strings.TrimPrefix(scope, "projects/")
+		return isProjectDeleteRequested(projectNumber)
+	}
+	logger.Printf("Unrecognized scope format [%s], treating as active.", scope)
+	return false
+}
+
+func processScopedAccessPolicies(
+	policies []*accesscontextmanager.AccessPolicy,
+	included []*regexp.Regexp,
+	dryRun bool,
+	isResourceGone func(scope string) bool,
+	deletePolicy func(name string) (*accesscontextmanager.Operation, error),
+) {
+	for _, policy := range policies {
+		if checkIfNameIncluded(policy.Title, included) && canDeleteScopedPolicy(policy.Scopes, isResourceGone) {
+			logger.Printf("Scoped Access Policy [%s] (title: %s, scopes: %v) is orphaned.", policy.Name, policy.Title, policy.Scopes)
+			if dryRun {
+				logger.Printf("[DRY RUN] Would delete Scoped Access Policy [%s] (title: %s)", policy.Name, policy.Title)
+			} else {
+				op, err := deletePolicy(policy.Name)
+				if err != nil {
+					logger.Printf("Error deleting Scoped Access Policy [%s]: %v", policy.Name, err)
+				} else if op.Done && op.Error != nil {
+					logger.Printf("Error deleting Scoped Access Policy [%s]: %s", policy.Name, op.Error.Message)
+				} else {
+					logger.Printf("Initiated deletion of Scoped Access Policy [%s] (operation: %s)", policy.Name, op.Name)
+				}
+			}
+		}
+	}
 }
 
 func getServiceManagementServiceOrTerminateExecution(ctx context.Context, client *http.Client) *servicemanagement.APIService {
@@ -1223,7 +1286,7 @@ func invoke(ctx context.Context) {
 	}
 
 	var accessContextManagerService *accesscontextmanager.Service
-	if cleanUpEmptyPerimeters || cleanUpStaleAccessLevels {
+	if cleanUpEmptyPerimeters || cleanUpStaleAccessLevels || cleanUpScopedAccessPolicies {
 		accessContextManagerService = getAccessContextManagerServiceOrTerminateExecution(ctx, client)
 	}
 
@@ -1347,6 +1410,37 @@ func invoke(ctx context.Context) {
 	// so access levels it references are re-evaluated on the next run.
 	if cleanUpStaleAccessLevels {
 		cleanStaleAccessLevels()
+	}
+
+	getFolderState := func(folderId string) (string, error) {
+		folder, err := folderService.Get(folderId).Context(ctx).Do()
+		if err != nil {
+			return "", err
+		}
+		return folder.LifecycleState, nil
+	}
+
+	isScopeGone := func(scope string) bool {
+		return isScopeResourceGone(scope, getFolderState, projectDeleteRequestedFilter)
+	}
+
+	cleanScopedAccessPolicies := func() {
+		parent := fmt.Sprintf("organizations/%s", organizationId)
+		logger.Printf("Starting cleanup of orphaned Scoped Access Policies in [%s]", parent)
+		req := accessContextManagerService.AccessPolicies.List().Parent(parent)
+		err := req.Pages(ctx, func(page *accesscontextmanager.ListAccessPoliciesResponse) error {
+			processScopedAccessPolicies(page.AccessPolicies, includedScopedPoliciesList, isDryRun, isScopeGone, func(name string) (*accesscontextmanager.Operation, error) {
+				return accessContextManagerService.AccessPolicies.Delete(name).Context(ctx).Do()
+			})
+			return nil
+		})
+		if err != nil {
+			logger.Printf("Failed to list Access Policies for [%s], error [%s]", parent, err.Error())
+		}
+	}
+
+	if cleanUpScopedAccessPolicies {
+		cleanScopedAccessPolicies()
 	}
 }
 
