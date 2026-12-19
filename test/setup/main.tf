@@ -49,3 +49,15 @@ module "project" {
     }
   ]
 }
+
+# Pre-create the default Cloud Functions Artifact Registry repository so
+# concurrent first-time Gen 2 deployments do not race on repository creation.
+resource "google_artifact_registry_repository" "gcf_artifacts" {
+  project       = module.project.project_id
+  location      = "us-central1"
+  repository_id = "gcf-artifacts"
+  format        = "DOCKER"
+  description   = "Default repository for Cloud Functions docker images."
+
+  depends_on = [time_sleep.wait_for_iam]
+}
