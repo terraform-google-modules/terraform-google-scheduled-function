@@ -138,7 +138,7 @@ When using the [Project Factory module][project-factory-module], you can configu
 ```hcl
 module "project-factory" {
   source  = "terraform-google-modules/project-factory/google"
-  version = "~> 18.0"
+  version = "~> 9.0"
 
   name = "my-project"
   # ... other project-factory variables ...
